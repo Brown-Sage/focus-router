@@ -1,0 +1,26 @@
+export type Phase = 'idle' | 'focus' | 'break';
+
+export interface SessionSettings {
+  focusMin: number;
+  breakMin: number;
+}
+
+export interface SessionSnapshot {
+  phase: Phase;
+  running: boolean;
+  endsAt: number | null;
+  remainingMs: number;
+  completedFocusSessions: number;
+  settings: SessionSettings;
+}
+
+export interface SessionApi {
+  getSnapshot(): Promise<SessionSnapshot>;
+  start(): Promise<void>;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  reset(): Promise<void>;
+  skip(): Promise<void>;
+  setSettings(settings: SessionSettings): Promise<void>;
+  onUpdate(cb: (snapshot: SessionSnapshot) => void): () => void;
+}
