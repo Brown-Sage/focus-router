@@ -48,7 +48,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   website:
-    if: false # enable after Settings → Pages → Source: GitHub Actions
     runs-on: ubuntu-latest
     permissions:
       contents: read
