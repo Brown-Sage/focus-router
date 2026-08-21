@@ -1,9 +1,18 @@
 import { DatabaseSync } from 'node:sqlite';
+import { localDayString } from './shared/dates';
+
+export { localDayString };
 
 export interface DailyTotal {
   day: string;
   sessions: number;
   xp: number;
+  minutes: number;
+}
+
+export interface LifetimeTotals {
+  sessions: number;
+  minutes: number;
 }
 
 export class Store {
@@ -95,20 +104,20 @@ export class Store {
   dailyTotals(days: number): DailyTotal[] {
     return this.db
       .prepare(
-        `SELECT day, COUNT(*) AS sessions, SUM(xp) AS xp
+        `SELECT day, COUNT(*) AS sessions, SUM(xp) AS xp, SUM(minutes) AS minutes
          FROM focus_sessions GROUP BY day ORDER BY day DESC LIMIT ?`,
       )
       .all(days) as unknown as DailyTotal[];
   }
 
+  lifetimeTotals(): LifetimeTotals {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS sessions, COALESCE(SUM(minutes), 0) AS minutes FROM focus_sessions')
+      .get() as { sessions: number; minutes: number };
+    return row;
+  }
+
   close(): void {
     this.db.close();
   }
-}
-
-export function localDayString(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
 }

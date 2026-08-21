@@ -16,6 +16,7 @@ const api: SessionApi = {
   setSettings: (settings: SessionSettings) =>
     ipcRenderer.invoke('session:set-settings', settings),
   getGamify: () => ipcRenderer.invoke('gamify:get'),
+  getStats: () => ipcRenderer.invoke('stats:get'),
   onUpdate: (cb: (snapshot: SessionSnapshot) => void) => {
     const listener = (_event: unknown, snapshot: SessionSnapshot) => cb(snapshot);
     ipcRenderer.on('session:update', listener);

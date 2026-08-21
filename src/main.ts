@@ -18,7 +18,12 @@ import { levelForXp, rewardForSession, streakFromDays } from './gamification';
 import { SessionManager } from './session';
 import { localDayString, Store } from './store';
 import { DEFAULT_BLOCKLIST, normalizeDomains } from './shared/blocklist';
-import type { GamifySnapshot, Phase, SessionSnapshot } from './shared/types';
+import type {
+  GamifySnapshot,
+  Phase,
+  SessionSnapshot,
+  StatsSnapshot,
+} from './shared/types';
 
 if (started) {
   app.quit();
@@ -219,7 +224,47 @@ function startHeartbeat(): void {
   stopHeartbeat();
   heartbeatTimer = setInterval(() => {
     helper.heartbeat().catch(() => undefined);
+    trackBlockedAttempts();
   }, HEARTBEAT_INTERVAL_MS);
+}
+
+let lastBlockedSeen = 0;
+
+async function trackBlockedAttempts(): Promise<void> {
+  if (store === null) return;
+  try {
+    const status = (await helper.status()) as { blockedQueries?: number };
+    const current = status.blockedQueries ?? 0;
+    const delta = current >= lastBlockedSeen ? current - lastBlockedSeen : current;
+    lastBlockedSeen = current;
+    if (delta > 0) {
+      store.addCounter('blocked', delta);
+    }
+  } catch {
+    // helper unreachable; retry on next tick
+  }
+}
+
+async function trackBlockedAttemptsBaseline(): Promise<void> {
+  try {
+    const status = (await helper.status()) as { blockedQueries?: number };
+    lastBlockedSeen = status.blockedQueries ?? 0;
+  } catch {
+    lastBlockedSeen = 0;
+  }
+}
+
+function statsSnapshot(): StatsSnapshot {
+  if (store === null) {
+    return { dailyTotals: [], totalSessions: 0, totalFocusMinutes: 0, blockedAttempts: 0 };
+  }
+  const totals = store.lifetimeTotals();
+  return {
+    dailyTotals: store.dailyTotals(14),
+    totalSessions: totals.sessions,
+    totalFocusMinutes: totals.minutes,
+    blockedAttempts: store.getCounter('blocked'),
+  };
 }
 
 function stopHeartbeat(): void {
@@ -246,6 +291,7 @@ async function handlePhaseTransition(snapshot: SessionSnapshot): Promise<void> {
       await helper.sessionStart(normalizeDomains(DEFAULT_BLOCKLIST));
       await helper.dnsApply();
       startHeartbeat();
+      await trackBlockedAttemptsBaseline();
       console.log('[main] blocking enabled');
     } catch (err) {
       console.error('[main] failed to enable blocking:', err);
@@ -355,6 +401,7 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle('gamify:get', () => gamifySnapshot());
+  ipcMain.handle('stats:get', () => statsSnapshot());
 }
 
 app.whenReady().then(async () => {

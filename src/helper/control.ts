@@ -1,8 +1,17 @@
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+export interface HelperStatus {
+  blocking: boolean;
+  rules: number;
+  dnsApplied: boolean;
+  uptimeSec: number;
+  totalQueries?: number;
+  blockedQueries?: number;
+}
+
 export interface ControlHandlers {
-  getStatus(): { blocking: boolean; rules: number; dnsApplied: boolean; uptimeSec: number };
+  getStatus(): HelperStatus;
   sessionStart(domains: string[]): void;
   sessionStop(): void;
   heartbeat(): void;

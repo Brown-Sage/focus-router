@@ -23,6 +23,20 @@ export interface GamifySnapshot {
   sessionsToday: number;
 }
 
+export interface DailyTotal {
+  day: string;
+  sessions: number;
+  xp: number;
+  minutes: number;
+}
+
+export interface StatsSnapshot {
+  dailyTotals: DailyTotal[];
+  totalSessions: number;
+  totalFocusMinutes: number;
+  blockedAttempts: number;
+}
+
 export interface SessionApi {
   getSnapshot(): Promise<SessionSnapshot>;
   start(): Promise<void>;
@@ -32,6 +46,7 @@ export interface SessionApi {
   skip(): Promise<void>;
   setSettings(settings: SessionSettings): Promise<void>;
   getGamify(): Promise<GamifySnapshot>;
+  getStats(): Promise<StatsSnapshot>;
   onUpdate(cb: (snapshot: SessionSnapshot) => void): () => void;
   onGamify(cb: (snapshot: GamifySnapshot) => void): () => void;
 }

@@ -56,6 +56,8 @@ async function main(): Promise<void> {
       rules: proxy.getPatternCount(),
       dnsApplied: state.dnsApplied,
       uptimeSec: process.uptime(),
+      totalQueries: proxy.stats.totalQueries,
+      blockedQueries: proxy.stats.blockedQueries,
     }),
     sessionStart: (domains) => {
       state.patterns = domains;
