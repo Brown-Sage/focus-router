@@ -25,6 +25,10 @@ jobs:
         run: |
           set -o pipefail
           if ! npx electron-forge make --platform linux 2>&1 | tee make.log; then
+            echo "::error::forge make failed, last lines:"
+            tail -8 make.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
             exit 1
           fi
       - name: Upload build log on failure
