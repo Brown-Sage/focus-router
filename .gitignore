@@ -90,3 +90,6 @@ typings/
 
 # Electron-Forge
 out/
+
+# Personal progress log (not part of the repo)
+progress.md
