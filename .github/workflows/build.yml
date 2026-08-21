@@ -25,12 +25,14 @@ jobs:
         run: |
           set -o pipefail
           if ! npx electron-forge make --platform linux 2>&1 | tee make.log; then
-            echo "::error::forge make failed"
-            tail -80 make.log | while IFS= read -r line; do
-              echo "::error::$line"
-            done
             exit 1
           fi
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: make-log
+          path: make.log
       - name: Upload artifacts to release
         uses: softprops/action-gh-release@v2
         with:
@@ -42,6 +44,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   website:
+    if: false # enable after Settings → Pages → Source: GitHub Actions
     runs-on: ubuntu-latest
     permissions:
       contents: read
