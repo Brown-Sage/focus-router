@@ -1,22 +1,231 @@
-import { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  dialog,
+  ipcMain,
+  nativeImage,
+} from 'electron';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import started from 'electron-squirrel-startup';
 import iconUrl from './assets/icon.png';
 import { SessionManager } from './session';
+import { DEFAULT_BLOCKLIST, normalizeDomains } from './shared/blocklist';
+import type { Phase, SessionSnapshot } from './shared/types';
 
 if (started) {
   app.quit();
 }
 
+const HELPER_PORT = 5354;
+const HELPER_STATUS_POLL_MS = 1000;
+const HEARTBEAT_INTERVAL_MS = 5000;
+
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+let helperReady = false;
+
+class HelperClient {
+  token = '';
+
+  private async call(pathname: string, method: 'GET' | 'POST', body?: unknown): Promise<unknown> {
+    const res = await fetch(`http://127.0.0.1:${HELPER_PORT}${pathname}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) throw new Error(`helper ${pathname} -> ${res.status}`);
+    return res.json();
+  }
+
+  status(): Promise<unknown> {
+    return this.call('/status', 'GET');
+  }
+
+  sessionStart(domains: string[]): Promise<unknown> {
+    return this.call('/session/start', 'POST', { domains });
+  }
+
+  sessionStop(): Promise<unknown> {
+    return this.call('/session/stop', 'POST');
+  }
+
+  heartbeat(): Promise<unknown> {
+    return this.call('/heartbeat', 'POST');
+  }
+
+  dnsApply(): Promise<unknown> {
+    return this.call('/dns/apply', 'POST');
+  }
+
+  dnsRevert(): Promise<unknown> {
+    return this.call('/dns/revert', 'POST');
+  }
+}
+
+async function loadOrCreateToken(): Promise<string> {
+  const tokenPath = path.join(app.getPath('userData'), 'helper-token');
+  try {
+    const existing = (await fs.readFile(tokenPath, 'utf8')).trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // first run
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  await fs.writeFile(tokenPath, token, { mode: 0o600 });
+  return token;
+}
+
+function resolveInstallScript(): string {
+  if (!app.isPackaged) {
+    return path.join(app.getAppPath(), 'src', 'install', 'install.sh');
+  }
+  return path.join(process.resourcesPath, 'install.sh');
+}
+
+async function runHelperInstall(token: string): Promise<boolean> {
+  const stagedHelper = path.join(os.tmpdir(), `focus-router-helper-${Date.now()}.js`);
+  await fs.copyFile(path.join(__dirname, 'helper.js'), stagedHelper);
+
+  const script = resolveInstallScript();
+  const args = [script, process.execPath, stagedHelper, token];
+
+  return new Promise((resolve) => {
+    const child = spawn('pkexec', args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr?.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on('error', (err) => {
+      console.error('[main] pkexec failed:', err);
+      resolve(false);
+    });
+    child.on('close', (code) => {
+      if (code !== 0) console.error('[main] install script failed:', stderr);
+      resolve(code === 0);
+    });
+  });
+}
+
+async function pollHelperStatus(attempts: number): Promise<boolean> {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await helper.status();
+      return true;
+    } catch {
+      await new Promise((r) => setTimeout(r, HELPER_STATUS_POLL_MS));
+    }
+  }
+  return false;
+}
+
+async function ensureHelperReady(): Promise<boolean> {
+  if (helperReady) return true;
+  if ((await pollHelperStatus(1)) === true) {
+    helperReady = true;
+    return true;
+  }
+  const installed = await runHelperInstall(await loadOrCreateToken());
+  if (!installed) {
+    dialog.showMessageBox({
+      type: 'error',
+      title: 'Focus Router',
+      message: 'Could not install the privileged helper.',
+      detail:
+        'Run manually:\n  sudo ' +
+        `${resolveInstallScript()} ${process.execPath} ` +
+        `${path.join(__dirname, 'helper.js')} <token-from-userData>`,
+    });
+    return false;
+  }
+  helperReady = await pollHelperStatus(5);
+  return helperReady;
+}
+
+// --- Session <-> blocking wiring -------------------------------------------
 
 const sessions = new SessionManager((snapshot) => {
+  broadcastSnapshot(snapshot);
+  void handlePhaseTransition(snapshot);
+});
+
+let prevPhase: Phase = 'idle';
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+function startHeartbeat(): void {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(() => {
+    helper.heartbeat().catch(() => undefined);
+  }, HEARTBEAT_INTERVAL_MS);
+}
+
+function stopHeartbeat(): void {
+  if (heartbeatTimer !== null) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+async function handlePhaseTransition(snapshot: SessionSnapshot): Promise<void> {
+  const nextPhase = snapshot.phase;
+  if (prevPhase === nextPhase) return;
+  const from = prevPhase;
+  prevPhase = nextPhase;
+
+  if (from !== 'focus' && nextPhase === 'focus') {
+    const ready = await ensureHelperReady();
+    if (!ready) {
+      sessions.reset();
+      prevPhase = 'idle';
+      return;
+    }
+    try {
+      await helper.sessionStart(normalizeDomains(DEFAULT_BLOCKLIST));
+      await helper.dnsApply();
+      startHeartbeat();
+      console.log('[main] blocking enabled');
+    } catch (err) {
+      console.error('[main] failed to enable blocking:', err);
+      sessions.reset();
+      prevPhase = 'idle';
+    }
+  } else if (from === 'focus' && nextPhase !== 'focus') {
+    stopHeartbeat();
+    try {
+      await helper.dnsRevert();
+    } catch (err) {
+      console.error('[main] dns revert failed:', err);
+    }
+    try {
+      await helper.sessionStop();
+    } catch (err) {
+      console.error('[main] session stop failed:', err);
+    }
+    console.log('[main] blocking disabled');
+  }
+}
+
+function broadcastSnapshot(snapshot: SessionSnapshot): void {
   for (const win of BrowserWindow.getAllWindows()) {
     win.webContents.send('session:update', snapshot);
   }
-});
+}
+
+// --- Window & tray ----------------------------------------------------------
+
+const helper = new HelperClient();
 
 function showMainWindow(): void {
   if (mainWindow === null) {
@@ -90,14 +299,26 @@ function registerIpc(): void {
   ipcMain.handle('session:set-settings', (_event, settings) => sessions.setSettings(settings));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  helper.token = await loadOrCreateToken();
   registerIpc();
   createWindow();
   createTray();
 });
 
-app.on('before-quit', () => {
-  quitting = true;
+let cleanupDone = false;
+
+app.on('before-quit', (event) => {
+  if (cleanupDone || prevPhase !== 'focus') {
+    quitting = true;
+    return;
+  }
+  event.preventDefault();
+  cleanupDone = true;
+
+  const cleanup = Promise.allSettled([helper.dnsRevert(), helper.sessionStop()]);
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2000));
+  void Promise.race([cleanup, timeout]).then(() => app.exit(0));
 });
 
 app.on('window-all-closed', () => {
