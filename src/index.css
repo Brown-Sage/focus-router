@@ -145,6 +145,59 @@ body {
   color: var(--danger);
 }
 
+.stats {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.stat-row.secondary {
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.level-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(108, 92, 231, 0.25);
+  color: var(--accent-bright);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.xp-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.xp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-bright));
+  transition: width 0.4s ease;
+}
+
+.xp-label {
+  color: var(--text-dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .settings {
   margin-top: auto;
   background: var(--surface);

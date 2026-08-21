@@ -14,9 +14,11 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import started from 'electron-squirrel-startup';
 import iconUrl from './assets/icon.png';
+import { levelForXp, rewardForSession, streakFromDays } from './gamification';
 import { SessionManager } from './session';
+import { localDayString, Store } from './store';
 import { DEFAULT_BLOCKLIST, normalizeDomains } from './shared/blocklist';
-import type { Phase, SessionSnapshot } from './shared/types';
+import type { GamifySnapshot, Phase, SessionSnapshot } from './shared/types';
 
 if (started) {
   app.quit();
@@ -154,12 +156,61 @@ async function ensureHelperReady(): Promise<boolean> {
   return helperReady;
 }
 
-// --- Session <-> blocking wiring -------------------------------------------
+// --- Session <-> blocking wiring ------------------------------------------
 
-const sessions = new SessionManager((snapshot) => {
-  broadcastSnapshot(snapshot);
-  void handlePhaseTransition(snapshot);
-});
+let store: Store | null = null;
+
+const sessions = new SessionManager(
+  (snapshot) => {
+    broadcastSnapshot(snapshot);
+    void handlePhaseTransition(snapshot);
+  },
+  (minutes) => awardSession(minutes),
+);
+
+function awardSession(minutes: number): void {
+  if (store === null) return;
+  const today = localDayString(new Date());
+  const id = store.insertSession(minutes, today);
+  const streakDays = streakFromDays(store.distinctDays(400), today);
+  const reward = rewardForSession(streakDays);
+  store.updateSessionReward(id, reward.xp, reward.coins);
+  store.addCounter('xp', reward.xp);
+  store.addCounter('coins', reward.coins);
+  broadcastGamify();
+}
+
+function gamifySnapshot(): GamifySnapshot {
+  if (store === null) {
+    return {
+      xp: 0,
+      coins: 0,
+      level: 1,
+      levelProgress: 0,
+      streakDays: 0,
+      sessionsToday: 0,
+    };
+  }
+  const xp = store.getCounter('xp');
+  const coins = store.getCounter('coins');
+  const today = localDayString(new Date());
+  const { level, intoLevelXp, levelSpanXp } = levelForXp(xp);
+  return {
+    xp,
+    coins,
+    level,
+    levelProgress: intoLevelXp / levelSpanXp,
+    streakDays: streakFromDays(store.distinctDays(400), today),
+    sessionsToday: store.sessionsOnDay(today),
+  };
+}
+
+function broadcastGamify(): void {
+  const snapshot = gamifySnapshot();
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send('gamify:update', snapshot);
+  }
+}
 
 let prevPhase: Phase = 'idle';
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -296,11 +347,27 @@ function registerIpc(): void {
   ipcMain.handle('session:resume', () => sessions.resume());
   ipcMain.handle('session:reset', () => sessions.reset());
   ipcMain.handle('session:skip', () => sessions.skip());
-  ipcMain.handle('session:set-settings', (_event, settings) => sessions.setSettings(settings));
+  ipcMain.handle('session:set-settings', (_event, settings) => {
+    sessions.setSettings(settings);
+    if (store !== null) {
+      store.setSettingNumber('focusMin', settings.focusMin);
+      store.setSettingNumber('breakMin', settings.breakMin);
+    }
+  });
+  ipcMain.handle('gamify:get', () => gamifySnapshot());
 }
 
 app.whenReady().then(async () => {
   helper.token = await loadOrCreateToken();
+  store = new Store(path.join(app.getPath('userData'), 'focus-router.db'));
+  const savedFocus = store.getSettingNumber('focusMin');
+  const savedBreak = store.getSettingNumber('breakMin');
+  if (savedFocus !== null || savedBreak !== null) {
+    sessions.setSettings({
+      focusMin: savedFocus ?? 25,
+      breakMin: savedBreak ?? 5,
+    });
+  }
   registerIpc();
   createWindow();
   createTray();

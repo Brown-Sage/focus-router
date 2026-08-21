@@ -31,6 +31,7 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now focus-router-helper.service
+systemctl enable focus-router-helper.service
+systemctl restart focus-router-helper.service
 
 echo "Focus Router helper installed and started."

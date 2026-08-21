@@ -34,6 +34,11 @@ const config: ForgeConfig = {
           config: 'vite.preload.config.ts',
           target: 'preload',
         },
+        {
+          entry: 'src/helper/helper.ts',
+          config: 'vite.helper.config.ts',
+          target: 'main',
+        },
       ],
       renderer: [
         {

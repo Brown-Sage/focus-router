@@ -15,7 +15,10 @@ export class SessionManager {
   private settings: SessionSettings = { focusMin: 25, breakMin: 5 };
   private ticker: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly onChange: (snapshot: SessionSnapshot) => void) {}
+  constructor(
+    private readonly onChange: (snapshot: SessionSnapshot) => void,
+    private readonly onFocusComplete?: (minutes: number) => void,
+  ) {}
 
   getSnapshot(): SessionSnapshot {
     return {
@@ -94,6 +97,7 @@ export class SessionManager {
   private completePhase(): void {
     if (this.phase === 'focus') {
       this.completedFocusSessions += 1;
+      this.onFocusComplete?.(this.settings.focusMin);
       this.enterPhase('break');
     } else {
       this.reset();

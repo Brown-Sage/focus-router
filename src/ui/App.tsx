@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { SessionSnapshot } from '../shared/types';
+import type { GamifySnapshot, SessionSnapshot } from '../shared/types';
 
 function formatMs(ms: number): string {
   const totalSeconds = Math.ceil(ms / 1000);
@@ -16,11 +16,18 @@ const PHASE_LABEL: Record<SessionSnapshot['phase'], string> = {
 
 export default function App() {
   const [snap, setSnap] = useState<SessionSnapshot | null>(null);
+  const [gamify, setGamify] = useState<GamifySnapshot | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     window.api.getSnapshot().then(setSnap);
-    return window.api.onUpdate(setSnap);
+    window.api.getGamify().then(setGamify);
+    const unsubGamify = window.api.onGamify(setGamify);
+    const unsubSession = window.api.onUpdate(setSnap);
+    return () => {
+      unsubGamify();
+      unsubSession();
+    };
   }, []);
 
   useEffect(() => {
@@ -84,6 +91,24 @@ export default function App() {
             </button>
           </>
         )}
+      </section>
+
+      <section className="stats">
+        <div className="stat-row">
+          <span className="level-badge">Lv {gamify?.level ?? 1}</span>
+          <div className="xp-track">
+            <div
+              className="xp-fill"
+              style={{ width: `${(gamify?.levelProgress ?? 0) * 100}%` }}
+            />
+          </div>
+          <span className="xp-label">{gamify?.xp ?? 0} XP</span>
+        </div>
+        <div className="stat-row secondary">
+          <span>{gamify?.coins ?? 0} coins</span>
+          <span>{gamify?.streakDays ?? 0}-day streak</span>
+          <span>{gamify?.sessionsToday ?? 0} today</span>
+        </div>
       </section>
 
       <section className="settings">

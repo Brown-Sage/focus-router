@@ -14,6 +14,15 @@ export interface SessionSnapshot {
   settings: SessionSettings;
 }
 
+export interface GamifySnapshot {
+  xp: number;
+  coins: number;
+  level: number;
+  levelProgress: number;
+  streakDays: number;
+  sessionsToday: number;
+}
+
 export interface SessionApi {
   getSnapshot(): Promise<SessionSnapshot>;
   start(): Promise<void>;
@@ -22,5 +31,7 @@ export interface SessionApi {
   reset(): Promise<void>;
   skip(): Promise<void>;
   setSettings(settings: SessionSettings): Promise<void>;
+  getGamify(): Promise<GamifySnapshot>;
   onUpdate(cb: (snapshot: SessionSnapshot) => void): () => void;
+  onGamify(cb: (snapshot: GamifySnapshot) => void): () => void;
 }
