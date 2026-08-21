@@ -1,0 +1,102 @@
+const assert = require('node:assert');
+const { Store, localDayString } = require(process.env.MODULE_DIR + '/store.js');
+const {
+  rewardForSession,
+  levelForXp,
+  streakFromDays,
+} = require(process.env.MODULE_DIR + '/gamification.js');
+
+let pass = 0;
+let fail = 0;
+function check(name, cond) {
+  if (cond) {
+    pass++;
+  } else {
+    fail++;
+    console.log(`FAIL: ${name}`);
+  }
+}
+
+// --- levelForXp ---
+check('level 1 at 0 xp', levelForXp(0).level === 1);
+check('level 1 span is 50', levelForXp(0).levelSpanXp === 50);
+check('level 2 at exactly 50 xp', levelForXp(50).level === 2);
+check('level 3 at 150 xp (50+100)', levelForXp(150).level === 3);
+check(
+  'progress fraction',
+  Math.abs(
+    levelForXp(25).intoLevelXp / levelForXp(25).levelSpanXp - 0.5,
+  ) < 1e-9,
+);
+
+// --- rewardForSession ---
+assert.deepEqual(rewardForSession(1), { xp: 10, coins: 1 });
+assert.deepEqual(rewardForSession(3), { xp: 13, coins: 1 });
+assert.deepEqual(rewardForSession(30), { xp: 20, coins: 1 });
+
+// --- streakFromDays ---
+const today = localDayString(new Date());
+const yest = localDayString(new Date(Date.now() - 86400000));
+const twoAgo = localDayString(new Date(Date.now() - 2 * 86400000));
+check('empty -> 0', streakFromDays([], today) === 0);
+check('today only -> 1', streakFromDays([today], today) === 1);
+check('today+yest -> 2', streakFromDays([today, yest], today) === 2);
+check(
+  'yest only (streak alive) -> 1',
+  streakFromDays([yest], today) === 1,
+);
+check('gap breaks streak', streakFromDays([twoAgo], today) === 0);
+check(
+  '4 consecutive',
+  (() => {
+    const d = [];
+    for (let i = 0; i < 4; i++) d.push(localDayString(new Date(Date.now() - i * 86400000)));
+    return streakFromDays(d, today) === 4;
+  })(),
+);
+check(
+  'unsorted input handled',
+  streakFromDays([yest, today], today) === 2,
+);
+
+// --- Store ---
+const dbPath = `$MODULE_DIR/test-${Date.now()}.db`;
+const store = new Store(dbPath);
+
+check('counter default 0', store.getCounter('xp') === 0);
+store.addCounter('xp', 10);
+store.addCounter('xp', 15);
+check('counter accumulates', store.getCounter('xp') === 25);
+store.addCounter('xp', -5);
+check('counter decrements', store.getCounter('xp') === 20);
+
+store.setSettingNumber('focusMin', 30);
+check('setting roundtrip', store.getSettingNumber('focusMin') === 30);
+check('missing setting null', store.getSettingNumber('breakMin') === null);
+
+const id1 = store.insertSession(25, today);
+const id2 = store.insertSession(25, today);
+store.updateSessionReward(id1, 13, 1);
+check('sessionsOnDay', store.sessionsOnDay(today) === 2);
+check('distinctDays', JSON.stringify(store.distinctDays(10)) === JSON.stringify([today]));
+
+// simulate yesterday session directly
+store.db
+  .prepare(
+    "INSERT INTO focus_sessions (completed_at, day, minutes, xp, coins) VALUES (?, ?, ?, ?, ?)",
+  )
+  .run(Date.now() - 86400000, yest, 25, 12, 1);
+check('distinctDays with history', store.distinctDays(10).length === 2);
+check(
+  'live streak from db',
+  streakFromDays(store.distinctDays(400), today) === 2,
+);
+
+const totals = store.dailyTotals(7);
+check('dailyTotals rows', totals.length === 2);
+check('dailyTotals sessions sum', totals.reduce((a, t) => a + t.sessions, 0) === 3);
+
+store.close();
+
+console.log(`\nRESULTS: ${pass} passed, ${fail} failed`);
+process.exit(fail > 0 ? 1 : 0);

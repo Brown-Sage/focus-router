@@ -12,6 +12,7 @@
     "publish": "electron-forge publish",
     "typecheck": "tsc --noEmit",
     "build:helper": "vite build --config vite.helper.config.ts",
+    "test": "bash scripts/run-tests.sh",
     "lint": "eslint --ext .ts,.tsx ."
   },
   "keywords": [],

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Focus Router — DNS-level distraction blocker</title>
+    <meta
+      name="description"
+      content="Block distracting websites at the DNS level, earn XP for real focus sessions. Local-first: every byte of your data stays on your device."
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <span class="logo">◎ Focus Router</span>
+      <nav>
+        <a href="#how">How it works</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/Brown-Sage/focus-router">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Route your focus.<br /><span>Starve your distractions.</span></h1>
+        <p class="sub">
+          Focus Router blocks distracting sites at the DNS level for your whole
+          system — not just one browser. Complete pomodoro sessions to earn XP,
+          build streaks, and stockpile focus coins.
+          <strong>No accounts. No cloud. No tracking.</strong>
+        </p>
+        <div class="cta">
+          <a class="btn primary" href="#download">Download for Linux</a>
+          <a class="btn ghost" href="https://github.com/Brown-Sage/focus-router">View source</a>
+        </div>
+      </section>
+
+      <section id="how" class="features">
+        <div class="feature">
+          <h3>True DNS-level blocking</h3>
+          <p>
+            A tiny privileged helper becomes your system's DNS resolver during
+            focus sessions. Every app obeys — browsers, Electron apps,
+            background sync hogs. Encrypted-DNS bypass attempts are blocked too.
+          </p>
+        </div>
+        <div class="feature">
+          <h3>Gamified deep work</h3>
+          <p>
+            Real pomodoros earn XP and levels. Daily streaks multiply rewards.
+            Need a site mid-session? Spend a focus coin on a 10-minute pass —
+            discipline has a price.
+          </p>
+        </div>
+        <div class="feature">
+          <h3>Local-first by design</h3>
+          <p>
+            Your blocklists, stats, and streaks live in a local database.
+            There is no server, no account, and no analytics. If we can't see
+            your data, we can't lose it.
+          </p>
+        </div>
+        <div class="feature">
+          <h3>Crash-safe</h3>
+          <p>
+            Watchdog timers guarantee your internet comes back even if the app
+            dies mid-session. Strict mode adds an optional no-skip lockdown for
+            those days you can't trust yourself.
+          </p>
+        </div>
+      </section>
+
+      <section id="download" class="download">
+        <h2>Download — free &amp; open source (beta)</h2>
+        <p class="hint">Linux x64 · more platforms after beta</p>
+        <div class="dl-grid">
+          <a class="dl" href="https://github.com/Brown-Sage/focus-router/releases/latest">
+            <strong>.deb</strong>
+            <span>Debian / Ubuntu / Mint</span>
+          </a>
+          <a class="dl" href="https://github.com/Brown-Sage/focus-router/releases/latest">
+            <strong>.rpm</strong>
+            <span>Fedora / openSUSE</span>
+          </a>
+          <a class="dl" href="https://aur.archlinux.org/packages/focus-router-bin">
+            <strong>AUR</strong>
+            <span>Arch / Manjaro / EndeavourOS</span>
+          </a>
+          <a class="dl" href="https://github.com/Brown-Sage/focus-router/releases/latest">
+            <strong>.zip</strong>
+            <span>Portable tarball</span>
+          </a>
+        </div>
+        <p class="note">
+          First focus session asks for one admin password to install the DNS
+          helper service. Remove it any time:
+          <code>sudo systemctl disable --now focus-router-helper</code>
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        MIT licensed · Built with Electron ·
+        <a href="https://github.com/Brown-Sage/focus-router/issues">Report an issue</a>
+      </p>
+    </footer>
+  </body>
+</html>
