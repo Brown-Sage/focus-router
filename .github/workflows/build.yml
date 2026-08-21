@@ -1,0 +1,52 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install system deps (rpmbuild)
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: npm ci
+      - name: Package & make artifacts
+        run: npx electron-forge make --platform linux
+      - name: Upload artifacts to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/make/**/*.deb
+            out/make/**/*.rpm
+            out/make/zip/**/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # macOS builds require signing certificates ($99/yr Apple Developer Program).
+  # Enable once secrets exist: MAC_CERTS (base64 p12), MAC_CERTS_PASSWORD,
+  # APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID.
+  macos:
+    if: false
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx electron-forge make --platform darwin
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/make/zip/**/*.zip

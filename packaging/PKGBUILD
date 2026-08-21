@@ -1,0 +1,39 @@
+# Maintainer: Brown-Sage <luckytak60@gmail.com>
+# After the first GitHub release exists, replace _tag and _sha256 below.
+pkgname=focus-router-bin
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="DNS-level distraction blocker with gamified pomodoro sessions"
+arch=('x86_64')
+url="https://github.com/Brown-Sage/focus-router"
+license=('MIT')
+depends=('alsa-lib' 'gtk3' 'nss' 'libsecret')
+provides=('focus-router')
+conflicts=('focus-router')
+source=("focus-router-${pkgver}.zip::${url}/releases/download/v${pkgver}/focus-router-linux-x64-${pkgver}.zip")
+sha256sums=('REPLACE_WITH_SHA256')
+
+package() {
+  install -d "$pkgdir/opt/focus-router" \
+             "$pkgdir/usr/bin" \
+             "$pkgdir/usr/share/applications" \
+             "$pkgdir/usr/share/icons/hicolor/{16x16,32x32,48x48,256x256}/apps"
+
+  cp -a "$srcdir/focus-router-linux-x64/." "$pkgdir/opt/focus-router/"
+  ln -s /opt/focus-router/focus-router "$pkgdir/usr/bin/focus-router"
+
+  cat > "$pkgdir/usr/share/applications/focus-router.desktop" <<EOF
+[Desktop Entry]
+Name=Focus Router
+Comment=DNS-level distraction blocker with gamified focus sessions
+Exec=/usr/bin/focus-router
+Icon=focus-router
+Type=Application
+Categories=Utility;Network;
+EOF
+
+  for s in 16x16 32x32 48x48 256x256; do
+    install -m644 "$srcdir/focus-router-linux-x64/resources/icons/${s}.png" \
+      "$pkgdir/usr/share/icons/hicolor/$s/apps/focus-router.png"
+  done
+}

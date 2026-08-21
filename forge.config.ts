@@ -7,16 +7,36 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
+const iconSizes = [16, 24, 32, 48, 64, 128, 256, 512].map(
+  (s) => `build/icons/${s}x${s}.png`,
+);
+
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
+    executableName: 'focus-router',
+    extraResource: ['./src/install/install.sh', './build/icons'],
   },
   rebuildConfig: {},
   makers: [
     new MakerSquirrel({}),
-    new MakerZIP({}, ['darwin']),
-    new MakerRpm({}),
-    new MakerDeb({}),
+    new MakerZIP({}, ['darwin', 'linux']),
+    new MakerRpm({
+      options: {
+        maintainer: 'Brown-Sage <luckytak60@gmail.com>',
+        homepage: 'https://github.com/Brown-Sage/focus-router',
+        categories: ['Utility', 'Network'],
+        icon: iconSizes,
+      },
+    }),
+    new MakerDeb({
+      options: {
+        maintainer: 'Brown-Sage <luckytak60@gmail.com>',
+        homepage: 'https://github.com/Brown-Sage/focus-router',
+        categories: ['Utility', 'Network'],
+        icon: iconSizes,
+      },
+    }),
   ],
   plugins: [
     new VitePlugin({
