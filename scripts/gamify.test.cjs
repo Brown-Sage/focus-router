@@ -60,7 +60,13 @@ check(
 );
 
 // --- Store ---
-const dbPath = `$MODULE_DIR/test-${Date.now()}.db`;
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+const dbPath = path.join(
+  fs.mkdtempSync(path.join(os.tmpdir(), 'focus-router-test-')),
+  'test.db',
+);
 const store = new Store(dbPath);
 
 check('counter default 0', store.getCounter('xp') === 0);
