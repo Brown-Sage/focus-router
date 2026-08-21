@@ -1,5 +1,6 @@
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ActivePass } from '../shared/types';
 
 export interface HelperStatus {
   blocking: boolean;
@@ -8,6 +9,8 @@ export interface HelperStatus {
   uptimeSec: number;
   totalQueries?: number;
   blockedQueries?: number;
+  pauseUntil?: number;
+  passes?: ActivePass[];
 }
 
 export interface ControlHandlers {
@@ -17,6 +20,9 @@ export interface ControlHandlers {
   heartbeat(): void;
   dnsApply(): Promise<void>;
   dnsRevert(): Promise<void>;
+  rulesUpdate(domains: string[]): void;
+  domainPass(domain: string, minutes: number): void;
+  pausePass(minutes: number): void;
 }
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -102,6 +108,35 @@ export function startControlApi(
           case 'POST /dns/revert': {
             await handlers.dnsRevert();
             sendJson(res, 200, { ok: true });
+            return;
+          }
+          case 'POST /rules/update': {
+            const body = JSON.parse((await readBody(req)) || '{}');
+            const domains = Array.isArray(body.domains)
+              ? body.domains.filter((d: unknown): d is string => typeof d === 'string')
+              : [];
+            handlers.rulesUpdate(domains);
+            sendJson(res, 200, { ok: true, rules: domains.length });
+            return;
+          }
+          case 'POST /pass/domain': {
+            const body = JSON.parse((await readBody(req)) || '{}');
+            if (typeof body.domain !== 'string' || typeof body.minutes !== 'number') {
+              sendJson(res, 400, { error: 'domain and minutes required' });
+              return;
+            }
+            handlers.domainPass(body.domain, body.minutes);
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+          case 'POST /pass/pause': {
+            const body = JSON.parse((await readBody(req)) || '{}');
+            if (typeof body.minutes !== 'number') {
+              sendJson(res, 400, { error: 'minutes required' });
+              return;
+            }
+            handlers.pausePass(body.minutes);
+            sendJson(res, 200, { ok: true, pauseUntil: Date.now() + body.minutes * 60_000 });
             return;
           }
           default:

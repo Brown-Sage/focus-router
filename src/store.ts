@@ -35,7 +35,47 @@ export class Store {
         key TEXT PRIMARY KEY,
         value INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS custom_domains (
+        domain TEXT PRIMARY KEY
+      );
+      CREATE TABLE IF NOT EXISTS disabled_presets (
+        domain TEXT PRIMARY KEY
+      );
     `);
+  }
+
+  getCustomDomains(): string[] {
+    const rows = this.db
+      .prepare('SELECT domain FROM custom_domains ORDER BY domain')
+      .all() as { domain: string }[];
+    return rows.map((r) => r.domain);
+  }
+
+  addCustomDomain(domain: string): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO custom_domains (domain) VALUES (?)')
+      .run(domain);
+  }
+
+  removeCustomDomain(domain: string): void {
+    this.db.prepare('DELETE FROM custom_domains WHERE domain = ?').run(domain);
+  }
+
+  getDisabledPresets(): string[] {
+    const rows = this.db
+      .prepare('SELECT domain FROM disabled_presets')
+      .all() as { domain: string }[];
+    return rows.map((r) => r.domain);
+  }
+
+  setPresetDisabled(domain: string, disabled: boolean): void {
+    if (disabled) {
+      this.db
+        .prepare('INSERT OR IGNORE INTO disabled_presets (domain) VALUES (?)')
+        .run(domain);
+    } else {
+      this.db.prepare('DELETE FROM disabled_presets WHERE domain = ?').run(domain);
+    }
   }
 
   insertSession(minutes: number, day: string): number {

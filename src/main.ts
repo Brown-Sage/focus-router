@@ -17,9 +17,16 @@ import iconUrl from './assets/icon.png';
 import { levelForXp, rewardForSession, streakFromDays } from './gamification';
 import { SessionManager } from './session';
 import { localDayString, Store } from './store';
-import { DEFAULT_BLOCKLIST, normalizeDomains } from './shared/blocklist';
+import {
+  DOH_DOMAINS,
+  ALL_PRESET_DOMAINS,
+  buildSessionPatterns,
+  isValidDomainFormat,
+  normalizeDomains,
+} from './shared/blocklist';
 import type {
   GamifySnapshot,
+  HelperStateLite,
   Phase,
   SessionSnapshot,
   StatsSnapshot,
@@ -77,6 +84,18 @@ class HelperClient {
 
   dnsRevert(): Promise<unknown> {
     return this.call('/dns/revert', 'POST');
+  }
+
+  rulesUpdate(domains: string[]): Promise<unknown> {
+    return this.call('/rules/update', 'POST', { domains });
+  }
+
+  domainPass(domain: string, minutes: number): Promise<unknown> {
+    return this.call('/pass/domain', 'POST', { domain, minutes });
+  }
+
+  pausePass(minutes: number): Promise<unknown> {
+    return this.call('/pass/pause', 'POST', { minutes });
   }
 }
 
@@ -233,16 +252,35 @@ let lastBlockedSeen = 0;
 async function trackBlockedAttempts(): Promise<void> {
   if (store === null) return;
   try {
-    const status = (await helper.status()) as { blockedQueries?: number };
+    const status = (await helper.status()) as {
+      blockedQueries?: number;
+      pauseUntil?: number;
+      passes?: { domain: string; expiresAt: number }[];
+    };
     const current = status.blockedQueries ?? 0;
     const delta = current >= lastBlockedSeen ? current - lastBlockedSeen : current;
     lastBlockedSeen = current;
     if (delta > 0) {
       store.addCounter('blocked', delta);
     }
+    broadcastHelper({
+      pauseUntil: status.pauseUntil ?? 0,
+      passes: status.passes ?? [],
+    });
   } catch {
     // helper unreachable; retry on next tick
   }
+}
+
+function broadcastHelper(state: HelperStateLite): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send('helper:update', state);
+  }
+}
+
+function currentSessionPatterns(): string[] {
+  if (store === null) return [...ALL_PRESET_DOMAINS, ...DOH_DOMAINS];
+  return buildSessionPatterns(store.getDisabledPresets(), store.getCustomDomains());
 }
 
 async function trackBlockedAttemptsBaseline(): Promise<void> {
@@ -288,7 +326,7 @@ async function handlePhaseTransition(snapshot: SessionSnapshot): Promise<void> {
       return;
     }
     try {
-      await helper.sessionStart(normalizeDomains(DEFAULT_BLOCKLIST));
+      await helper.sessionStart(currentSessionPatterns());
       await helper.dnsApply();
       startHeartbeat();
       await trackBlockedAttemptsBaseline();
@@ -314,7 +352,11 @@ async function handlePhaseTransition(snapshot: SessionSnapshot): Promise<void> {
   }
 }
 
-function broadcastSnapshot(snapshot: SessionSnapshot): void {
+function broadcastSnapshot(raw: SessionSnapshot): void {
+  const snapshot: SessionSnapshot = {
+    ...raw,
+    strict: store?.getSettingNumber('strict') === 1,
+  };
   for (const win of BrowserWindow.getAllWindows()) {
     win.webContents.send('session:update', snapshot);
   }
@@ -392,7 +434,12 @@ function registerIpc(): void {
   ipcMain.handle('session:pause', () => sessions.pause());
   ipcMain.handle('session:resume', () => sessions.resume());
   ipcMain.handle('session:reset', () => sessions.reset());
-  ipcMain.handle('session:skip', () => sessions.skip());
+  ipcMain.handle('session:skip', () => {
+    if (store?.getSettingNumber('strict') === 1 && sessions.getSnapshot().phase === 'focus') {
+      return;
+    }
+    sessions.skip();
+  });
   ipcMain.handle('session:set-settings', (_event, settings) => {
     sessions.setSettings(settings);
     if (store !== null) {
@@ -402,6 +449,106 @@ function registerIpc(): void {
   });
   ipcMain.handle('gamify:get', () => gamifySnapshot());
   ipcMain.handle('stats:get', () => statsSnapshot());
+
+  ipcMain.handle('blocklist:get', () => {
+    if (store === null) {
+      return { presets: {}, custom: [] };
+    }
+    const disabled = new Set(store.getDisabledPresets());
+    const presets: Record<string, boolean> = {};
+    for (const domain of ALL_PRESET_DOMAINS) {
+      presets[domain] = !disabled.has(domain);
+    }
+    return { presets, custom: store.getCustomDomains() };
+  });
+
+  ipcMain.handle('blocklist:set-preset', (_event, domain: string, enabled: boolean) => {
+    if (store === null || typeof domain !== 'string') return;
+    if (!ALL_PRESET_DOMAINS.includes(domain)) return;
+    store.setPresetDisabled(domain, !enabled);
+    void pushRulesIfBlocking();
+  });
+
+  ipcMain.handle('blocklist:add-custom', (_event, rawDomain: string) => {
+    if (store === null || typeof rawDomain !== 'string') {
+      return { ok: false, error: 'not ready' };
+    }
+    const [domain] = normalizeDomains([rawDomain]);
+    if (domain === undefined || !isValidDomainFormat(domain)) {
+      return { ok: false, error: 'invalid domain' };
+    }
+    if (ALL_PRESET_DOMAINS.includes(domain)) {
+      return { ok: false, error: 'already in presets' };
+    }
+    const existing = store.getCustomDomains();
+    if (existing.includes(domain)) {
+      return { ok: false, error: 'already added' };
+    }
+    store.addCustomDomain(domain);
+    void pushRulesIfBlocking();
+    return { ok: true };
+  });
+
+  ipcMain.handle('blocklist:remove-custom', (_event, domain: string) => {
+    if (store === null || typeof domain !== 'string') return;
+    store.removeCustomDomain(domain);
+    void pushRulesIfBlocking();
+  });
+
+  ipcMain.handle('passes:buy-domain', async (_event, rawDomain: string) => {
+    if (store === null) return { ok: false, error: 'not ready' };
+    const [domain] = normalizeDomains([typeof rawDomain === 'string' ? rawDomain : '']);
+    if (domain === undefined || !isValidDomainFormat(domain)) {
+      return { ok: false, error: 'invalid domain' };
+    }
+    if (store.getCounter('coins') < 1) {
+      return { ok: false, error: 'not enough coins' };
+    }
+    if (!(await pollHelperStatus(1))) {
+      const ready = await ensureHelperReady();
+      if (!ready) return { ok: false, error: 'helper not running' };
+    }
+    try {
+      await helper.domainPass(domain, DOMAIN_PASS_MINUTES);
+      store.addCounter('coins', -1);
+      broadcastGamify();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'helper unreachable' };
+    }
+  });
+
+  ipcMain.handle('passes:buy-break', async () => {
+    if (store === null) return { ok: false, error: 'not ready' };
+    if (store.getCounter('coins') < 1) {
+      return { ok: false, error: 'not enough coins' };
+    }
+    try {
+      await helper.pausePass(BREAK_PASS_MINUTES);
+      store.addCounter('coins', -1);
+      broadcastGamify();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'helper unreachable' };
+    }
+  });
+
+  ipcMain.handle('settings:set-strict', (_event, strict: boolean) => {
+    store?.setSettingNumber('strict', strict ? 1 : 0);
+    broadcastSnapshot(sessions.getSnapshot());
+  });
+}
+
+const DOMAIN_PASS_MINUTES = 10;
+const BREAK_PASS_MINUTES = 5;
+
+async function pushRulesIfBlocking(): Promise<void> {
+  if (prevPhase !== 'focus') return;
+  try {
+    await helper.rulesUpdate(currentSessionPatterns());
+  } catch (err) {
+    console.error('[main] rules update failed:', err);
+  }
 }
 
 app.whenReady().then(async () => {

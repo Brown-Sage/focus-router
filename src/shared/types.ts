@@ -12,6 +12,27 @@ export interface SessionSnapshot {
   remainingMs: number;
   completedFocusSessions: number;
   settings: SessionSettings;
+  strict?: boolean;
+}
+
+export interface BlocklistState {
+  presets: Record<string, boolean>;
+  custom: string[];
+}
+
+export interface ActivePass {
+  domain: string;
+  expiresAt: number;
+}
+
+export interface HelperStateLite {
+  pauseUntil: number;
+  passes: ActivePass[];
+}
+
+export interface PurchaseResult {
+  ok: boolean;
+  error?: string;
 }
 
 export interface GamifySnapshot {
@@ -47,6 +68,14 @@ export interface SessionApi {
   setSettings(settings: SessionSettings): Promise<void>;
   getGamify(): Promise<GamifySnapshot>;
   getStats(): Promise<StatsSnapshot>;
+  getBlocklist(): Promise<BlocklistState>;
+  setPresetEnabled(domain: string, enabled: boolean): Promise<void>;
+  addCustomDomain(domain: string): Promise<PurchaseResult>;
+  removeCustomDomain(domain: string): Promise<void>;
+  buyDomainPass(domain: string): Promise<PurchaseResult>;
+  buyBreakPass(): Promise<PurchaseResult>;
+  setStrict(strict: boolean): Promise<void>;
   onUpdate(cb: (snapshot: SessionSnapshot) => void): () => void;
   onGamify(cb: (snapshot: GamifySnapshot) => void): () => void;
+  onHelper(cb: (state: HelperStateLite) => void): () => void;
 }

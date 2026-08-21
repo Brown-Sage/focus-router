@@ -1,5 +1,6 @@
 import { startControlApi } from './control';
 import { HostDns } from './host-dns';
+import { matchesBlocklist } from './packet';
 import { DnsProxy } from './server';
 
 const CONTROL_PORT = Number(process.env.FOCUS_ROUTER_CONTROL_PORT ?? 5354);
@@ -19,6 +20,8 @@ interface HelperState {
   patterns: string[];
   lastHeartbeat: number;
   dnsApplied: boolean;
+  pauseUntil: number;
+  passes: Map<string, number>;
 }
 
 const state: HelperState = {
@@ -26,14 +29,33 @@ const state: HelperState = {
   patterns: [],
   lastHeartbeat: 0,
   dnsApplied: false,
+  pauseUntil: 0,
+  passes: new Map(),
 };
 
 const proxy = new DnsProxy(DNS_PORT);
 const hostDns = new HostDns();
 
+function prunePasses(now: number): void {
+  for (const [domain, expiresAt] of state.passes) {
+    if (expiresAt <= now) state.passes.delete(domain);
+  }
+}
+
+proxy.setShouldBlock((name) => {
+  if (!state.blocking) return false;
+  const now = Date.now();
+  prunePasses(now);
+  if (now < state.pauseUntil) return false;
+  if (!matchesBlocklist(name, state.patterns)) return false;
+  return !matchesBlocklist(name, state.passes.keys());
+});
+
 async function stopBlocking(reason: string): Promise<void> {
   state.blocking = false;
   state.patterns = [];
+  state.passes.clear();
+  state.pauseUntil = 0;
   proxy.setPatterns([]);
   if (state.dnsApplied) {
     try {
@@ -58,10 +80,14 @@ async function main(): Promise<void> {
       uptimeSec: process.uptime(),
       totalQueries: proxy.stats.totalQueries,
       blockedQueries: proxy.stats.blockedQueries,
+      pauseUntil: state.pauseUntil,
+      passes: [...state.passes].map(([domain, expiresAt]) => ({ domain, expiresAt })),
     }),
     sessionStart: (domains) => {
       state.patterns = domains;
       proxy.setPatterns(domains);
+      state.passes.clear();
+      state.pauseUntil = 0;
       state.blocking = true;
       state.lastHeartbeat = Date.now();
       console.log(`[helper] session started with ${domains.length} rules`);
@@ -79,6 +105,22 @@ async function main(): Promise<void> {
     dnsRevert: async () => {
       await hostDns.revert();
       state.dnsApplied = false;
+    },
+    rulesUpdate: (domains) => {
+      if (!state.blocking) return;
+      state.patterns = domains;
+      proxy.setPatterns(domains);
+      console.log(`[helper] rules updated to ${domains.length}`);
+    },
+    domainPass: (domain, minutes) => {
+      const expiresAt = Date.now() + clampMinutes(minutes) * 60_000;
+      state.passes.set(domain, Math.max(expiresAt, state.passes.get(domain) ?? 0));
+      console.log(`[helper] pass granted for ${domain} until ${expiresAt}`);
+    },
+    pausePass: (minutes) => {
+      const expiresAt = Date.now() + clampMinutes(minutes) * 60_000;
+      state.pauseUntil = Math.max(expiresAt, state.pauseUntil);
+      console.log(`[helper] pause until ${state.pauseUntil}`);
     },
   });
   console.log(`[helper] control api listening on 127.0.0.1:${CONTROL_PORT}`);
@@ -114,3 +156,8 @@ main().catch((err) => {
   console.error('[helper] fatal:', err);
   process.exit(1);
 });
+
+function clampMinutes(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(60, Math.max(1, Math.round(value)));
+}

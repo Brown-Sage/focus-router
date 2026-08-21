@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   GamifySnapshot,
+  HelperStateLite,
   SessionApi,
   SessionSettings,
   SessionSnapshot,
@@ -17,6 +18,15 @@ const api: SessionApi = {
     ipcRenderer.invoke('session:set-settings', settings),
   getGamify: () => ipcRenderer.invoke('gamify:get'),
   getStats: () => ipcRenderer.invoke('stats:get'),
+  getBlocklist: () => ipcRenderer.invoke('blocklist:get'),
+  setPresetEnabled: (domain, enabled) =>
+    ipcRenderer.invoke('blocklist:set-preset', domain, enabled),
+  addCustomDomain: (domain) => ipcRenderer.invoke('blocklist:add-custom', domain),
+  removeCustomDomain: (domain) =>
+    ipcRenderer.invoke('blocklist:remove-custom', domain),
+  buyDomainPass: (domain) => ipcRenderer.invoke('passes:buy-domain', domain),
+  buyBreakPass: () => ipcRenderer.invoke('passes:buy-break'),
+  setStrict: (strict) => ipcRenderer.invoke('settings:set-strict', strict),
   onUpdate: (cb: (snapshot: SessionSnapshot) => void) => {
     const listener = (_event: unknown, snapshot: SessionSnapshot) => cb(snapshot);
     ipcRenderer.on('session:update', listener);
@@ -29,6 +39,13 @@ const api: SessionApi = {
     ipcRenderer.on('gamify:update', listener);
     return () => {
       ipcRenderer.removeListener('gamify:update', listener);
+    };
+  },
+  onHelper: (cb: (state: HelperStateLite) => void) => {
+    const listener = (_event: unknown, state: HelperStateLite) => cb(state);
+    ipcRenderer.on('helper:update', listener);
+    return () => {
+      ipcRenderer.removeListener('helper:update', listener);
     };
   },
 };

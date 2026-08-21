@@ -13,6 +13,7 @@ export interface DnsProxyStats {
 export class DnsProxy {
   private socket: dgram.Socket | null = null;
   private patterns = new Set<string>();
+  private shouldBlockFn: ((name: string) => boolean) | null = null;
   stats: DnsProxyStats = { totalQueries: 0, blockedQueries: 0 };
 
   constructor(private readonly port: number) {}
@@ -23,6 +24,10 @@ export class DnsProxy {
 
   getPatternCount(): number {
     return this.patterns.size;
+  }
+
+  setShouldBlock(fn: (name: string) => boolean): void {
+    this.shouldBlockFn = fn;
   }
 
   start(): Promise<void> {
@@ -58,16 +63,16 @@ export class DnsProxy {
     const parsed = parseQuery(msg);
     const question = parsed?.questions[0];
 
-    if (
-      parsed !== null &&
-      question !== undefined &&
-      question.class === 1 &&
-      matchesBlocklist(question.name, this.patterns)
-    ) {
-      this.stats.blockedQueries += 1;
-      const response = buildBlockedResponse(msg, parsed);
-      this.reply(response, rinfo);
-      return;
+    if (parsed !== null && question !== undefined && question.class === 1) {
+      const blocked = this.shouldBlockFn
+        ? this.shouldBlockFn(question.name)
+        : matchesBlocklist(question.name, this.patterns);
+      if (blocked) {
+        this.stats.blockedQueries += 1;
+        const response = buildBlockedResponse(msg, parsed);
+        this.reply(response, rinfo);
+        return;
+      }
     }
 
     await this.forward(msg, rinfo);
