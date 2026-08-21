@@ -7,8 +7,12 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
-const iconSizes = [16, 24, 32, 48, 64, 128, 256, 512].map(
-  (s) => `build/icons/${s}x${s}.png`,
+// electron-installer-* expects icons as a size→path object ("16x16" → hicolor dir).
+const linuxIcons = Object.fromEntries(
+  [16, 24, 32, 48, 64, 128, 256, 512].map((s) => [
+    `${s}x${s}`,
+    `build/icons/${s}x${s}.png`,
+  ]),
 );
 
 const config: ForgeConfig = {
@@ -26,7 +30,7 @@ const config: ForgeConfig = {
         maintainer: 'Brown-Sage <luckytak60@gmail.com>',
         homepage: 'https://github.com/Brown-Sage/focus-router',
         categories: ['Utility', 'Network'],
-        icon: iconSizes,
+        icon: linuxIcons,
       },
     }),
     new MakerDeb({
@@ -34,7 +38,7 @@ const config: ForgeConfig = {
         maintainer: 'Brown-Sage <luckytak60@gmail.com>',
         homepage: 'https://github.com/Brown-Sage/focus-router',
         categories: ['Utility', 'Network'],
-        icon: iconSizes,
+        icon: linuxIcons,
       },
     }),
   ],
