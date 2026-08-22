@@ -6,6 +6,7 @@ import type {
 } from '../shared/types';
 import BlocklistView from './BlocklistView';
 import StatsView from './StatsView';
+import { playChime } from './sound';
 import { DEFAULT_THEME, THEMES } from './themes';
 
 function formatMs(ms: number): string {
@@ -71,8 +72,9 @@ export default function App() {
   const [prefs, setPrefs] = useState<{
     autostart: boolean;
     notifications: boolean;
+    sounds: boolean;
     theme: string;
-  }>({ autostart: false, notifications: true, theme: DEFAULT_THEME });
+  }>({ autostart: false, notifications: true, sounds: true, theme: DEFAULT_THEME });
 
   useEffect(() => {
     window.api.getSnapshot().then(setSnap);
@@ -97,6 +99,19 @@ export default function App() {
     for (const t of THEMES) document.body.classList.remove(`theme-${t.id}`);
     document.body.classList.add(`theme-${prefs.theme}`);
   }, [prefs.theme]);
+
+  const prevPhaseRef = useRef<SessionSnapshot['phase'] | null>(null);
+  const soundsRef = useRef(prefs.sounds);
+  soundsRef.current = prefs.sounds;
+  useEffect(() => {
+    if (!snap) return;
+    const prev = prevPhaseRef.current;
+    if (prev !== null && prev !== snap.phase && soundsRef.current) {
+      if (prev === 'focus' && snap.phase === 'break') playChime('focusEnd');
+      else if (prev === 'break') playChime('breakEnd');
+    }
+    prevPhaseRef.current = snap.phase;
+  }, [snap?.phase, prefs.sounds]);
 
   if (!snap) {
     return <div className="loading">◎</div>;
@@ -258,6 +273,33 @@ export default function App() {
             )}
           </section>
 
+          {(gamify?.dailyGoal ?? 0) > 0 && (
+            <div className="goal-row">
+              <span className="goal-label">daily goal</span>
+              <div className="goal-track">
+                <div
+                  className="goal-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      ((gamify?.sessionsToday ?? 0) / (gamify?.dailyGoal || 1)) * 100,
+                    )}%`,
+                  }}
+                />
+              </div>
+              <span
+                className={`goal-count ${
+                  (gamify?.sessionsToday ?? 0) >= (gamify?.dailyGoal ?? 1)
+                    ? 'done'
+                    : ''
+                }`}
+              >
+                {Math.min(gamify?.sessionsToday ?? 0, gamify?.dailyGoal ?? 0)}/
+                {gamify?.dailyGoal}
+              </span>
+            </div>
+          )}
+
           {snap.phase === 'focus' && (
             <PassPanel coins={gamify?.coins ?? 0} />
           )}
@@ -314,22 +356,35 @@ export default function App() {
             </label>
             <label className="duration">
               Break
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  disabled={!idle}
-                  value={snap.settings.breakMin}
-                  onChange={(e) =>
-                    window.api.setSettings({
-                      ...snap.settings,
-                      breakMin: Number(e.target.value),
-                    })
-                  }
-                />
-                min
-              </label>
-            </div>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                disabled={!idle}
+                value={snap.settings.breakMin}
+                onChange={(e) =>
+                  window.api.setSettings({
+                    ...snap.settings,
+                    breakMin: Number(e.target.value),
+                  })
+                }
+              />
+              min
+            </label>
+            <label className="duration">
+              Goal
+              <input
+                type="number"
+                min={0}
+                max={12}
+                title="Daily pomodoro goal (0 = off)"
+                value={gamify?.dailyGoal ?? 0}
+                onChange={(e) =>
+                  void window.api.setDailyGoal(Number(e.target.value) || 0)
+                }
+              />
+            </label>
+          </div>
             {!idle && <p className="hint">Settings apply to the next phase.</p>}
             <div className="toggles">
               <Toggle
@@ -346,6 +401,14 @@ export default function App() {
                 }}
               />
               <Toggle
+                checked={prefs.sounds}
+                label="Sounds when a phase ends"
+                onChange={(v) => {
+                  setPrefs((p) => ({ ...p, sounds: v }));
+                  void window.api.setSounds(v);
+                }}
+              />
+              <Toggle
                 checked={prefs.autostart}
                 label="Launch at login (starts in tray)"
                 onChange={(v) => {
@@ -354,6 +417,7 @@ export default function App() {
                 }}
               />
             </div>
+            <p className="hint hotkey-hint">Tip: Ctrl+Alt+F toggles focus from anywhere.</p>
           </section>
         </>
       )}

@@ -259,6 +259,18 @@ export class Store {
       .all(key, sinceDay) as { day: string; value: number }[];
   }
 
+  topSites(days: number, limit: number): { domain: string; count: number }[] {
+    const sinceDay = localDayString(new Date(Date.now() - (days - 1) * 86_400_000));
+    const rows = this.db
+      .prepare(
+        `SELECT SUBSTR(key, 7) AS domain, SUM(value) AS count
+         FROM daily_counters WHERE key LIKE 'site:%' AND day >= ?
+         GROUP BY key ORDER BY count DESC LIMIT ?`,
+      )
+      .all(sinceDay, limit) as { domain: string; count: number }[];
+    return rows;
+  }
+
   logPass(kind: 'domain' | 'pause', domain: string | null, cost: number): void {
     this.db
       .prepare('INSERT INTO pass_events (ts, kind, domain, cost) VALUES (?, ?, ?, ?)')
@@ -277,6 +289,33 @@ export class Store {
       )
       .all() as { domain: string; count: number }[];
     return { coinsSpent: coinsRow.total, topDomains: domains };
+  }
+
+  exportRows(): {
+    ts: number;
+    day: string;
+    minutes: number;
+    xp: number;
+    coins: number;
+    outcome: string;
+  }[] {
+    return this.db
+      .prepare(
+        `SELECT completed_at AS ts, day, minutes, xp, coins, outcome
+         FROM focus_sessions WHERE outcome = 'completed'
+         UNION ALL
+         SELECT completed_at AS ts, day, minutes, 0 AS xp, 0 AS coins, outcome
+         FROM focus_sessions WHERE outcome != 'completed'
+         ORDER BY ts ASC`,
+      )
+      .all() as {
+      ts: number;
+      day: string;
+      minutes: number;
+      xp: number;
+      coins: number;
+      outcome: string;
+    }[];
   }
 
   close(): void {

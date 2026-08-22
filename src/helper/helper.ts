@@ -1,8 +1,9 @@
 import { startControlApi } from './control';
 import { createHostDns } from './host-dns';
-import { matchesBlocklist } from './packet';
+import { matchPattern, matchesBlocklist } from './packet';
 import { DnsProxy } from './server';
 import { HELPER_VERSION } from '../shared/versions';
+import { DOH_DOMAINS } from '../shared/blocklist';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -31,19 +32,25 @@ if (!TOKEN) {
 interface HelperState {
   blocking: boolean;
   patterns: string[];
+  mode: 'block' | 'allow';
   lastHeartbeat: number;
   dnsApplied: boolean;
   pauseUntil: number;
   passes: Map<string, number>;
+  blockCounts: Map<string, number>;
 }
+
+const MAX_TRACKED_PATTERNS = 1000;
 
 const state: HelperState = {
   blocking: false,
   patterns: [],
+  mode: 'block',
   lastHeartbeat: 0,
   dnsApplied: false,
   pauseUntil: 0,
   passes: new Map(),
+  blockCounts: new Map(),
 };
 
 const proxy = new DnsProxy(DNS_PORT);
@@ -60,8 +67,28 @@ proxy.setShouldBlock((name) => {
   const now = Date.now();
   prunePasses(now);
   if (now < state.pauseUntil) return false;
-  if (!matchesBlocklist(name, state.patterns)) return false;
-  return !matchesBlocklist(name, state.passes.keys());
+
+  if (state.mode === 'allow') {
+    // Deep focus: block everything except allowed patterns. DoH endpoints
+    // are always blocked so encrypted DNS can't route around the allowlist.
+    if (matchesBlocklist(name, DOH_DOMAINS)) return true;
+    if (matchesBlocklist(name, state.patterns)) return false;
+    if (matchesBlocklist(name, state.passes.keys())) return false;
+    return true;
+  }
+
+  const matched = matchPattern(name, state.patterns);
+  if (matched === null) return false;
+  if (matchesBlocklist(name, state.passes.keys())) return false;
+  const next = (state.blockCounts.get(matched) ?? 0) + 1;
+  state.blockCounts.set(matched, next);
+  if (state.blockCounts.size > MAX_TRACKED_PATTERNS) {
+    const oldest = state.blockCounts.keys().next().value;
+    if (oldest !== undefined && oldest !== matched) {
+      state.blockCounts.delete(oldest);
+    }
+  }
+  return true;
 });
 
 async function stopBlocking(reason: string): Promise<void> {
@@ -94,17 +121,24 @@ async function main(): Promise<void> {
       uptimeSec: process.uptime(),
       totalQueries: proxy.stats.totalQueries,
       blockedQueries: proxy.stats.blockedQueries,
+      topBlocked: [...state.blockCounts]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([domain, count]) => ({ domain, count })),
       pauseUntil: state.pauseUntil,
       passes: [...state.passes].map(([domain, expiresAt]) => ({ domain, expiresAt })),
     }),
-    sessionStart: (domains) => {
+    sessionStart: (domains, mode = 'block') => {
+      state.mode = mode;
       state.patterns = domains;
       proxy.setPatterns(domains);
       state.passes.clear();
       state.pauseUntil = 0;
       state.blocking = true;
       state.lastHeartbeat = Date.now();
-      console.log(`[helper] session started with ${domains.length} rules`);
+      console.log(
+        `[helper] session started (${state.mode}) with ${domains.length} rules`,
+      );
     },
     sessionStop: () => {
       void stopBlocking('session-stop');
@@ -120,11 +154,14 @@ async function main(): Promise<void> {
       await hostDns.revert();
       state.dnsApplied = false;
     },
-    rulesUpdate: (domains) => {
+    rulesUpdate: (domains, mode) => {
       if (!state.blocking) return;
+      if (mode !== undefined) state.mode = mode;
       state.patterns = domains;
       proxy.setPatterns(domains);
-      console.log(`[helper] rules updated to ${domains.length}`);
+      console.log(
+        `[helper] rules updated (${state.mode}) to ${domains.length}`,
+      );
     },
     domainPass: (domain, minutes) => {
       const expiresAt = Date.now() + clampMinutes(minutes) * 60_000;

@@ -31,7 +31,12 @@ const api: SessionApi = {
   setAutostart: (enabled) => ipcRenderer.invoke('settings:set-autostart', enabled),
   setNotifications: (enabled) =>
     ipcRenderer.invoke('settings:set-notifications', enabled),
+  setSounds: (enabled) => ipcRenderer.invoke('settings:set-sounds', enabled),
   setTheme: (id) => ipcRenderer.invoke('settings:set-theme', id),
+  setSessionMode: (mode) => ipcRenderer.invoke('sites:set-mode', mode),
+  setDailyGoal: (sessions) =>
+    ipcRenderer.invoke('settings:set-daily-goal', sessions),
+  exportCsv: () => ipcRenderer.invoke('stats:export-csv'),
   onUpdate: (cb: (snapshot: SessionSnapshot) => void) => {
     const listener = (_event: unknown, snapshot: SessionSnapshot) => cb(snapshot);
     ipcRenderer.on('session:update', listener);

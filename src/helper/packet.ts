@@ -46,16 +46,28 @@ export function parseQuery(buf: Buffer): ParsedQuery | null {
   return { id, questions, questionEnd: offset };
 }
 
-export function matchesBlocklist(name: string, patterns: Iterable<string>): boolean {
+export function matchPattern(
+  name: string,
+  patterns: Iterable<string>,
+): string | null {
   for (const pattern of patterns) {
     if (pattern.startsWith('*.')) {
       const suffix = pattern.slice(2);
-      if (name.length > suffix.length && name.endsWith('.' + suffix)) return true;
+      if (name.length > suffix.length && name.endsWith('.' + suffix)) {
+        return pattern;
+      }
     } else if (name === pattern || name.endsWith('.' + pattern)) {
-      return true;
+      return pattern;
     }
   }
-  return false;
+  return null;
+}
+
+export function matchesBlocklist(
+  name: string,
+  patterns: Iterable<string>,
+): boolean {
+  return matchPattern(name, patterns) !== null;
 }
 
 export function buildBlockedResponse(query: Buffer, parsed: ParsedQuery): Buffer {

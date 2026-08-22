@@ -16,6 +16,7 @@ export interface SessionSnapshot {
 }
 
 export interface BlocklistState {
+  mode: 'block' | 'allow';
   presets: Record<string, boolean>;
   custom: string[];
 }
@@ -42,6 +43,7 @@ export interface GamifySnapshot {
   levelProgress: number;
   streakDays: number;
   sessionsToday: number;
+  dailyGoal: number;
 }
 
 export interface DailyTotal {
@@ -69,6 +71,7 @@ export interface StatsSnapshot {
   hours: number[];
   completion: { completed: number; skipped: number; abandoned: number };
   passes: { coinsSpent: number; topDomains: { domain: string; count: number }[] };
+  topSites: { domain: string; count: number }[];
   hasData: boolean;
 }
 
@@ -105,11 +108,16 @@ export interface SessionApi {
   getPrefs(): Promise<{
     autostart: boolean;
     notifications: boolean;
+    sounds: boolean;
     theme: string;
   }>;
   setAutostart(enabled: boolean): Promise<void>;
   setNotifications(enabled: boolean): Promise<void>;
+  setSounds(enabled: boolean): Promise<void>;
   setTheme(id: string): Promise<void>;
+  setSessionMode(mode: 'block' | 'allow'): Promise<void>;
+  setDailyGoal(sessions: number): Promise<void>;
+  exportCsv(): Promise<{ ok: boolean; path?: string }>;
   onUpdate(cb: (snapshot: SessionSnapshot) => void): () => void;
   onGamify(cb: (snapshot: GamifySnapshot) => void): () => void;
   onHelper(cb: (state: HelperStateLite) => void): () => void;

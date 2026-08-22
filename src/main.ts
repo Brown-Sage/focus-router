@@ -5,6 +5,7 @@ import {
   Notification,
   Tray,
   dialog,
+  globalShortcut,
   ipcMain,
   nativeImage,
   shell,
@@ -29,6 +30,19 @@ import {
 } from './shared/blocklist';
 import { HELPER_VERSION, isNewerVersion } from './shared/versions';
 import { DEFAULT_THEME, isThemeId } from './ui/themes';
+
+function sessionMode(): 'block' | 'allow' {
+  return store?.getSettingString('sessionMode') === 'allow' ? 'allow' : 'block';
+}
+
+function currentSessionPatterns(): string[] {
+  if (store === null) return [...ALL_PRESET_DOMAINS, ...DOH_DOMAINS];
+  if (sessionMode() === 'allow') {
+    // Deep focus: only custom domains resolve; helper force-blocks DoH itself.
+    return normalizeDomains(store.getCustomDomains());
+  }
+  return buildSessionPatterns(store.getDisabledPresets(), store.getCustomDomains());
+}
 import type {
   GamifySnapshot,
   HelperStateLite,
@@ -99,8 +113,8 @@ class HelperClient {
     return this.call('/status', 'GET');
   }
 
-  sessionStart(domains: string[]): Promise<unknown> {
-    return this.call('/session/start', 'POST', { domains });
+  sessionStart(domains: string[], mode?: 'block' | 'allow'): Promise<unknown> {
+    return this.call('/session/start', 'POST', { domains, mode });
   }
 
   sessionStop(): Promise<unknown> {
@@ -119,8 +133,8 @@ class HelperClient {
     return this.call('/dns/revert', 'POST');
   }
 
-  rulesUpdate(domains: string[]): Promise<unknown> {
-    return this.call('/rules/update', 'POST', { domains });
+  rulesUpdate(domains: string[], mode?: 'block' | 'allow'): Promise<unknown> {
+    return this.call('/rules/update', 'POST', { domains, mode });
   }
 
   domainPass(domain: string, minutes: number): Promise<unknown> {
@@ -241,6 +255,7 @@ async function pollHelperStatus(attempts: number): Promise<boolean> {
 interface HelperStatusResponse {
   version?: number;
   blockedQueries?: number;
+  topBlocked?: { domain: string; count: number }[];
   pauseUntil?: number;
   passes?: { domain: string; expiresAt: number }[];
 }
@@ -329,6 +344,7 @@ function gamifySnapshot(): GamifySnapshot {
       levelProgress: 0,
       streakDays: 0,
       sessionsToday: 0,
+      dailyGoal: 0,
     };
   }
   const xp = store.getCounter('xp');
@@ -342,6 +358,7 @@ function gamifySnapshot(): GamifySnapshot {
     levelProgress: intoLevelXp / levelSpanXp,
     streakDays: streakFromDays(store.distinctDays(400), today),
     sessionsToday: store.sessionsOnDay(today),
+    dailyGoal: store.getSettingNumber('dailyGoal') ?? 0,
   };
 }
 
@@ -364,6 +381,7 @@ function startHeartbeat(): void {
 }
 
 let lastBlockedSeen = 0;
+const lastTopSeen = new Map<string, number>();
 
 async function trackBlockedAttempts(): Promise<void> {
   if (store === null) return;
@@ -375,6 +393,16 @@ async function trackBlockedAttempts(): Promise<void> {
   if (delta > 0) {
     store.addCounter('blocked', delta);
     store.bumpDailyCounter(localDayString(new Date()), 'blocked', delta);
+    const today = localDayString(new Date());
+    for (const entry of status.topBlocked ?? []) {
+      if (!entry.domain || !Number.isFinite(entry.count)) continue;
+      const prev = lastTopSeen.get(entry.domain) ?? 0;
+      const siteDelta = entry.count >= prev ? entry.count - prev : entry.count;
+      lastTopSeen.set(entry.domain, entry.count);
+      if (siteDelta > 0) {
+        store.bumpDailyCounter(today, `site:${entry.domain}`, siteDelta);
+      }
+    }
   }
   broadcastHelper({
     pauseUntil: status.pauseUntil ?? 0,
@@ -386,11 +414,6 @@ function broadcastHelper(state: HelperStateLite): void {
   for (const win of BrowserWindow.getAllWindows()) {
     win.webContents.send('helper:update', state);
   }
-}
-
-function currentSessionPatterns(): string[] {
-  if (store === null) return [...ALL_PRESET_DOMAINS, ...DOH_DOMAINS];
-  return buildSessionPatterns(store.getDisabledPresets(), store.getCustomDomains());
 }
 
 async function trackBlockedAttemptsBaseline(): Promise<void> {
@@ -413,6 +436,7 @@ function statsSnapshot(rangeDays: number): StatsSnapshot {
     hours: new Array(24).fill(0),
     completion: { completed: 0, skipped: 0, abandoned: 0 },
     passes: { coinsSpent: 0, topDomains: [] },
+    topSites: [],
     hasData: false,
   };
   if (store === null) return zeroStats;
@@ -483,6 +507,7 @@ function statsSnapshot(rangeDays: number): StatsSnapshot {
     hours: store.hourHistogram(Math.min(days, 90)),
     completion: store.outcomeCounts(days),
     passes: store.passSummary(),
+    topSites: store.topSites(days, 8),
     hasData:
       store.lifetimeTotals().sessions > 0 ||
       store.outcomeCounts(days).skipped + store.outcomeCounts(days).abandoned > 0,
@@ -518,7 +543,7 @@ async function handlePhaseTransition(snapshot: SessionSnapshot): Promise<void> {
       return;
     }
     try {
-      await helper.sessionStart(currentSessionPatterns());
+      await helper.sessionStart(currentSessionPatterns(), sessionMode());
       await helper.dnsApply();
       startHeartbeat();
       await trackBlockedAttemptsBaseline();
@@ -749,14 +774,24 @@ function registerIpc(): void {
 
   ipcMain.handle('blocklist:get', () => {
     if (store === null) {
-      return { presets: {}, custom: [] };
+      return { mode: 'block' as const, presets: {}, custom: [] };
     }
     const disabled = new Set(store.getDisabledPresets());
     const presets: Record<string, boolean> = {};
     for (const domain of ALL_PRESET_DOMAINS) {
       presets[domain] = !disabled.has(domain);
     }
-    return { presets, custom: store.getCustomDomains() };
+    return {
+      mode: sessionMode(),
+      presets,
+      custom: store.getCustomDomains(),
+    };
+  });
+
+  ipcMain.handle('sites:set-mode', (_event, mode: unknown) => {
+    if (store === null || (mode !== 'block' && mode !== 'allow')) return;
+    store.setSettingString('sessionMode', mode);
+    void pushRulesIfBlocking();
   });
 
   ipcMain.handle('blocklist:set-preset', (_event, domain: string, enabled: boolean) => {
@@ -842,6 +877,7 @@ function registerIpc(): void {
     return {
       autostart: store?.getSettingNumber('autostart') === 1,
       notifications: store?.getSettingNumber('notifications') !== 0,
+      sounds: store?.getSettingNumber('sounds') !== 0,
       theme: isThemeId(stored) ? stored : DEFAULT_THEME,
     };
   });
@@ -859,6 +895,46 @@ function registerIpc(): void {
     store?.setSettingNumber('notifications', enabled ? 1 : 0);
   });
 
+  ipcMain.handle('settings:set-sounds', (_event, enabled: boolean) => {
+    store?.setSettingNumber('sounds', enabled ? 1 : 0);
+  });
+
+  ipcMain.handle('settings:set-daily-goal', (_event, sessions: unknown) => {
+    if (store === null || typeof sessions !== 'number') return;
+    if (!Number.isFinite(sessions)) return;
+    store.setSettingNumber(
+      'dailyGoal',
+      Math.min(12, Math.max(0, Math.round(sessions))),
+    );
+    broadcastGamify();
+  });
+
+  ipcMain.handle('stats:export-csv', async () => {
+    if (store === null) return { ok: false };
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: 'Export focus data',
+      defaultPath: `focus-router-export-${localDayString(new Date())}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return { ok: false };
+    const rows = store.exportRows();
+    const lines = ['day,timestamp,minutes,xp,coins,outcome'];
+    for (const r of rows) {
+      lines.push(
+        [
+          r.day,
+          new Date(r.ts).toISOString(),
+          r.minutes,
+          r.xp,
+          r.coins,
+          r.outcome,
+        ].join(','),
+      );
+    }
+    await fs.writeFile(filePath, lines.join('\n') + '\n', 'utf8');
+    return { ok: true, path: filePath };
+  });
+
   ipcMain.handle('settings:set-theme', (_event, id: unknown) => {
     if (isThemeId(id)) {
       store?.setSettingString('theme', id);
@@ -872,7 +948,7 @@ const BREAK_PASS_MINUTES = 5;
 async function pushRulesIfBlocking(): Promise<void> {
   if (prevPhase !== 'focus') return;
   try {
-    await helper.rulesUpdate(currentSessionPatterns());
+    await helper.rulesUpdate(currentSessionPatterns(), sessionMode());
   } catch (err) {
     console.error('[main] rules update failed:', err);
   }
@@ -899,8 +975,58 @@ if (!HELPER_SERVICE_MODE) {
     }
     createTray();
     scheduleUpdateCheck();
+    registerGlobalHotkeys();
     setInterval(updateTrayTooltip, 1000);
+    setTimeout(() => void weeklyReportCheck(), 20_000);
   });
+}
+
+function registerGlobalHotkeys(): void {
+  try {
+    const ok = globalShortcut.register('Control+Alt+F', () => {
+      const snap = sessions.getSnapshot();
+      if (snap.phase === 'idle') sessions.start();
+      else if (snap.running) sessions.pause();
+      else sessions.resume();
+    });
+    if (!ok) {
+      console.warn('[main] Control+Alt+F is taken by another app');
+    }
+  } catch (err) {
+    console.error('[main] hotkey registration failed:', err);
+  }
+}
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+// Monday-morning recap of last week's focus minutes vs the week before.
+async function weeklyReportCheck(): Promise<void> {
+  if (store === null || !app.isPackaged) return;
+  const now = new Date();
+  if (now.getDay() !== 1) return; // Mondays only
+
+  const jan1 = new Date(now.getFullYear(), 0, 1);
+  const weekNumber = Math.ceil(
+    ((now.getTime() - jan1.getTime()) / 86_400_000 + jan1.getDay() + 1) / 7,
+  );
+  const weekKey = `${now.getFullYear()}-W${weekNumber}`;
+  if (store.getSettingString('weeklyReport') === weekKey) return;
+
+  const totals = store.dailyTotals(14).slice().reverse(); // ascending
+  if (totals.length === 0) return;
+  const last7 = totals.slice(-7).reduce((a, d) => a + d.minutes, 0);
+  const prev7 = totals.slice(0, Math.max(0, totals.length - 7)).reduce((a, d) => a + d.minutes, 0);
+  if (last7 === 0 && prev7 === 0) return;
+
+  let detail = `You focused ${Math.round(last7 / 60)}h last week.`;
+  if (prev7 > 0) {
+    const pct = Math.round(((last7 - prev7) / prev7) * 100);
+    detail += pct >= 0 ? ` That's ${pct}% up on the week before.` : ` ${-pct}% down on the week before — this week resets the board.`;
+  }
+  notify('Your focus week', detail);
+  store.setSettingString('weeklyReport', weekKey);
 }
 
 let cleanupDone = false;
@@ -911,13 +1037,37 @@ app.on('before-quit', (event) => {
     return;
   }
   event.preventDefault();
-  cleanupDone = true;
-  penalizeStrictAbandonIfDue();
-  recordFocusFailure('abandoned', sessions.getSnapshot());
+  const strict =
+    store !== null && store.getSettingNumber('strict') === 1;
+  void (async () => {
+    if (strict) {
+      // Quit-commit ritual: make the cost of walking away explicit.
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        title: 'Focus Router',
+        message: 'Abandon this focus session?',
+        detail:
+          'Strict mode: quitting now burns 5 coins and records the session as abandoned. Your streak survives, your pride may not.',
+        buttons: ['Stay focused', 'Abandon & quit'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response === 0) {
+        cleanupDone = false;
+        return; // user chose to stay; quit aborted
+      }
+    }
+    cleanupDone = true;
+    penalizeStrictAbandonIfDue();
+    recordFocusFailure('abandoned', sessions.getSnapshot());
 
-  const cleanup = Promise.allSettled([helper.dnsRevert(), helper.sessionStop()]);
-  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2000));
-  void Promise.race([cleanup, timeout]).then(() => app.exit(0));
+    const cleanup = Promise.allSettled([
+      helper.dnsRevert(),
+      helper.sessionStop(),
+    ]);
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2000));
+    void Promise.race([cleanup, timeout]).then(() => app.exit(0));
+  })();
 });
 
 app.on('window-all-closed', () => {

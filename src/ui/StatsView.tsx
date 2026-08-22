@@ -17,10 +17,18 @@ export default function StatsView() {
   const [range, setRange] = useState<number>(7);
   const [stats, setStats] = useState<StatsSnapshot | null>(null);
   const [hovered, setHovered] = useState<number | null>(null);
+  const [csvPath, setCsvPath] = useState<string | null>(null);
 
   useEffect(() => {
     window.api.getStats(range).then(setStats);
   }, [range]);
+
+  const exportCsv = async (): Promise<void> => {
+    const result = await window.api.exportCsv();
+    if (result.ok && result.path) {
+      setCsvPath(result.path);
+    }
+  };
 
   if (stats === null) {
     return <div className="loading">◎</div>;
@@ -286,6 +294,30 @@ export default function StatsView() {
         </div>
       </div>
 
+      {stats.topSites.length > 0 && (
+        <div className="chart">
+          <h2>Temptation ranking</h2>
+          <div className="site-rank">
+            {stats.topSites.map((s) => {
+              const max = stats.topSites[0]?.count || 1;
+              return (
+                <div key={s.domain} className="site-rank-row">
+                  <span className="site-name">{s.domain}</span>
+                  <div className="site-bar">
+                    <div
+                      className="site-fill"
+                      style={{ width: `${Math.max(4, (s.count / max) * 100)}%` }}
+                    />
+                  </div>
+                  <span className="site-count">{s.count}</span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="hint">Blocked attempts per site in the selected range.</p>
+        </div>
+      )}
+
       <div className="chart">
         <h2>Coin ledger</h2>
         <div className="ledger-row">
@@ -301,6 +333,13 @@ export default function StatsView() {
             ))}
           </div>
         )}
+      </div>
+
+      <div className="export-row">
+        <button className="btn secondary small" onClick={() => void exportCsv()}>
+          Export CSV
+        </button>
+        {csvPath && <span className="hint">Saved to {csvPath}</span>}
       </div>
     </section>
   );

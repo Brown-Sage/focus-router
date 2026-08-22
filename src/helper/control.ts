@@ -10,18 +10,19 @@ export interface HelperStatus {
   uptimeSec: number;
   totalQueries?: number;
   blockedQueries?: number;
+  topBlocked?: { domain: string; count: number }[];
   pauseUntil?: number;
   passes?: ActivePass[];
 }
 
 export interface ControlHandlers {
   getStatus(): HelperStatus;
-  sessionStart(domains: string[]): void;
+  sessionStart(domains: string[], mode?: 'block' | 'allow'): void;
   sessionStop(): void;
   heartbeat(): void;
   dnsApply(): Promise<void>;
   dnsRevert(): Promise<void>;
-  rulesUpdate(domains: string[]): void;
+  rulesUpdate(domains: string[], mode?: 'block' | 'allow'): void;
   domainPass(domain: string, minutes: number): void;
   pausePass(minutes: number): void;
 }
@@ -87,8 +88,10 @@ export function startControlApi(
             const domains = Array.isArray(body.domains)
               ? body.domains.filter((d: unknown): d is string => typeof d === 'string')
               : [];
-            handlers.sessionStart(domains);
-            sendJson(res, 200, { ok: true, rules: domains.length });
+            const mode: 'block' | 'allow' =
+              body.mode === 'allow' ? 'allow' : 'block';
+            handlers.sessionStart(domains, mode);
+            sendJson(res, 200, { ok: true, rules: domains.length, mode });
             return;
           }
           case 'POST /session/stop': {
@@ -116,7 +119,7 @@ export function startControlApi(
             const domains = Array.isArray(body.domains)
               ? body.domains.filter((d: unknown): d is string => typeof d === 'string')
               : [];
-            handlers.rulesUpdate(domains);
+            handlers.rulesUpdate(domains, body.mode === 'allow' ? 'allow' : body.mode === 'block' ? 'block' : undefined);
             sendJson(res, 200, { ok: true, rules: domains.length });
             return;
           }
