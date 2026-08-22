@@ -1,0 +1,18 @@
+pkgbase = focus-router-bin
+	pkgdesc = DNS-level distraction blocker with gamified pomodoro sessions
+	pkgver = 1.2.0
+	pkgrel = 1
+	url = https://github.com/Brown-Sage/focus-router
+	arch = x86_64
+	license = MIT
+	makedepends = unzip
+	depends = alsa-lib
+	depends = gtk3
+	depends = nss
+	depends = libsecret
+	provides = focus-router
+	conflicts = focus-router
+	source = focus-router-1.2.0.zip::https://github.com/Brown-Sage/focus-router/releases/download/v1.2.0/focus-router-1.2.0-linux-x64.zip
+	sha256sums = ac2fa8ff846fa10b9a66c1f3eedaffb6486ba34219e0358cf00ef9efcbdce0d9
+
+pkgname = focus-router-bin

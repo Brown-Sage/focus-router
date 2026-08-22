@@ -11,15 +11,18 @@ makedepends=('unzip')
 provides=('focus-router')
 conflicts=('focus-router')
 source=("focus-router-${pkgver}.zip::${url}/releases/download/v${pkgver}/focus-router-${pkgver}-linux-x64.zip")
-sha256sums=('REPLACE_WITH_SHA256')
+sha256sums=('ac2fa8ff846fa10b9a66c1f3eedaffb6486ba34219e0358cf00ef9efcbdce0d9')
 
 package() {
   install -d "$pkgdir/opt/focus-router" \
              "$pkgdir/usr/bin" \
-             "$pkgdir/usr/share/applications" \
-             "$pkgdir/usr/share/icons/hicolor/{16x16,32x32,48x48,256x256}/apps"
+             "$pkgdir/usr/share/applications"
 
-  unzip -q "$srcdir/focus-router-${pkgver}.zip" -d "$srcdir/app"
+  for s in 16x16 32x32 48x48 256x256; do
+    install -d "$pkgdir/usr/share/icons/hicolor/$s/apps"
+  done
+
+  unzip -oq "$srcdir/focus-router-${pkgver}.zip" -d "$srcdir/app"
   local appdir
   appdir="$(find "$srcdir/app" -maxdepth 2 -type f -name focus-router -exec dirname {} \; | head -n1)"
   if [ -z "$appdir" ]; then
