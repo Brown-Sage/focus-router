@@ -52,10 +52,37 @@ export interface DailyTotal {
 }
 
 export interface StatsSnapshot {
-  dailyTotals: DailyTotal[];
-  totalSessions: number;
-  totalFocusMinutes: number;
-  blockedAttempts: number;
+  rangeDays: number;
+  series: { day: string; minutes: number; blocked: number }[];
+  grid: { day: string; minutes: number }[];
+  totals: {
+    sessions: number;
+    minutes: number;
+    blocked: number;
+  };
+  minutesDeltaPct: number | null;
+  records: {
+    longestStreakDays: number;
+    bestDayMinutes: number;
+    avgMinutesPerDay: number;
+  };
+  hours: number[];
+  completion: { completed: number; skipped: number; abandoned: number };
+  passes: { coinsSpent: number; topDomains: { domain: string; count: number }[] };
+  hasData: boolean;
+}
+
+export type SessionOutcome = 'completed' | 'skipped' | 'abandoned';
+
+export interface OutcomeCounts {
+  completed: number;
+  skipped: number;
+  abandoned: number;
+}
+
+export interface PassSummary {
+  coinsSpent: number;
+  topDomains: { domain: string; count: number }[];
 }
 
 export interface SessionApi {
@@ -67,7 +94,7 @@ export interface SessionApi {
   skip(): Promise<void>;
   setSettings(settings: SessionSettings): Promise<void>;
   getGamify(): Promise<GamifySnapshot>;
-  getStats(): Promise<StatsSnapshot>;
+  getStats(rangeDays?: number): Promise<StatsSnapshot>;
   getBlocklist(): Promise<BlocklistState>;
   setPresetEnabled(domain: string, enabled: boolean): Promise<void>;
   addCustomDomain(domain: string): Promise<PurchaseResult>;

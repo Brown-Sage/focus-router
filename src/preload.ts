@@ -17,7 +17,7 @@ const api: SessionApi = {
   setSettings: (settings: SessionSettings) =>
     ipcRenderer.invoke('session:set-settings', settings),
   getGamify: () => ipcRenderer.invoke('gamify:get'),
-  getStats: () => ipcRenderer.invoke('stats:get'),
+  getStats: (rangeDays?: number) => ipcRenderer.invoke('stats:get', rangeDays),
   getBlocklist: () => ipcRenderer.invoke('blocklist:get'),
   setPresetEnabled: (domain, enabled) =>
     ipcRenderer.invoke('blocklist:set-preset', domain, enabled),

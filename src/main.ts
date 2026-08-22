@@ -16,7 +16,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import started from 'electron-squirrel-startup';
 import iconUrl from './assets/icon.png';
-import { levelForXp, abandonPenaltyDelta, rewardForSession, streakFromDays } from './gamification';
+import { levelForXp, abandonPenaltyDelta, longestStreakFrom, rewardForSession, streakFromDays } from './gamification';
 import { SessionManager } from './session';
 import { localDayString, Store } from './store';
 import {
@@ -296,6 +296,7 @@ async function trackBlockedAttempts(): Promise<void> {
   lastBlockedSeen = current;
   if (delta > 0) {
     store.addCounter('blocked', delta);
+    store.bumpDailyCounter(localDayString(new Date()), 'blocked', delta);
   }
   broadcastHelper({
     pauseUntil: status.pauseUntil ?? 0,
@@ -323,16 +324,90 @@ async function trackBlockedAttemptsBaseline(): Promise<void> {
   }
 }
 
-function statsSnapshot(): StatsSnapshot {
-  if (store === null) {
-    return { dailyTotals: [], totalSessions: 0, totalFocusMinutes: 0, blockedAttempts: 0 };
+function statsSnapshot(rangeDays: number): StatsSnapshot {
+  const zeroStats: StatsSnapshot = {
+    rangeDays,
+    series: [],
+    grid: [],
+    totals: { sessions: 0, minutes: 0, blocked: 0 },
+    minutesDeltaPct: null,
+    records: { longestStreakDays: 0, bestDayMinutes: 0, avgMinutesPerDay: 0 },
+    hours: new Array(24).fill(0),
+    completion: { completed: 0, skipped: 0, abandoned: 0 },
+    passes: { coinsSpent: 0, topDomains: [] },
+    hasData: false,
+  };
+  if (store === null) return zeroStats;
+
+  const days = Math.min(Math.max(1, Math.round(rangeDays)), 365);
+  const totalsByDay = new Map(
+    store.dailyTotals(days * 2).map((d) => [d.day, d]),
+  );
+  const blockedByDay = new Map(
+    store.dailySeries('blocked', days).map((r) => [r.day, r.value]),
+  );
+
+  const series: StatsSnapshot['series'] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const day = localDayString(new Date(Date.now() - i * 86_400_000));
+    const totals = totalsByDay.get(day);
+    series.push({
+      day,
+      minutes: totals?.minutes ?? 0,
+      blocked: blockedByDay.get(day) ?? 0,
+    });
   }
-  const totals = store.lifetimeTotals();
+
+  let windowMinutes = 0;
+  for (let i = 0; i < series.length; i++) {
+    windowMinutes += series[i].minutes;
+  }
+
+  const GRID_DAYS = 119; // 17 weeks
+  const gridAll = store.dailyTotals(GRID_DAYS);
+  const gridMap = new Map(gridAll.map((d) => [d.day, d.minutes]));
+  const grid: StatsSnapshot['grid'] = [];
+  for (let i = GRID_DAYS - 1; i >= 0; i--) {
+    const day = localDayString(new Date(Date.now() - i * 86_400_000));
+    grid.push({ day, minutes: gridMap.get(day) ?? 0 });
+  }
+
+  let prevMinutes = 0;
+  for (let i = days; i < days * 2; i++) {
+    const day = localDayString(new Date(Date.now() - i * 86_400_000));
+    prevMinutes += totalsByDay.get(day)?.minutes ?? 0;
+  }
+  const minutesDeltaPct =
+    prevMinutes > 0
+      ? Math.round(((windowMinutes - prevMinutes) / prevMinutes) * 100)
+      : null;
+
+  const rangeTotalsRows = series.map((s) => s.minutes);
+  const bestDayMinutes = Math.max(0, ...rangeTotalsRows);
+
   return {
-    dailyTotals: store.dailyTotals(14),
-    totalSessions: totals.sessions,
-    totalFocusMinutes: totals.minutes,
-    blockedAttempts: store.getCounter('blocked'),
+    rangeDays: days,
+    series,
+    grid,
+    totals: {
+      sessions: [...totalsByDay.values()]
+        .filter((d) => d.day >= series[0]?.day)
+        .reduce((a, d) => a + d.sessions, 0),
+      minutes: windowMinutes,
+      blocked: store.getCounter('blocked'),
+    },
+    minutesDeltaPct,
+    records: {
+      longestStreakDays: longestStreakFrom(store.distinctDays(4000)),
+      bestDayMinutes,
+      avgMinutesPerDay: Math.round(windowMinutes / days),
+    },
+    hours: store.hourHistogram(Math.min(days, 90)),
+    completion: store.outcomeCounts(days),
+    passes: store.passSummary(),
+    hasData:
+      store.lifetimeTotals().sessions > 0 ||
+      store.outcomeCounts(days).skipped + store.outcomeCounts(days).abandoned > 0,
   };
 }
 
@@ -550,19 +625,36 @@ function penalizeStrictAbandonIfDue(): void {
   broadcastGamify();
 }
 
+function recordFocusFailure(
+  reason: 'skipped' | 'abandoned',
+  snap: SessionSnapshot,
+): void {
+  if (store === null) return;
+  const totalMs = snap.settings.focusMin * 60_000;
+  const elapsedMin = Math.max(
+    0,
+    Math.min(snap.settings.focusMin, Math.round((totalMs - snap.remainingMs) / 60_000)),
+  );
+  store.insertSession(elapsedMin, localDayString(new Date()), reason);
+}
+
 function registerIpc(): void {
   ipcMain.handle('session:get', () => sessions.getSnapshot());
   ipcMain.handle('session:start', () => sessions.start());
   ipcMain.handle('session:pause', () => sessions.pause());
   ipcMain.handle('session:resume', () => sessions.resume());
   ipcMain.handle('session:reset', () => {
+    const snap = sessions.getSnapshot();
     penalizeStrictAbandonIfDue();
+    if (snap.phase === 'focus') recordFocusFailure('abandoned', snap);
     sessions.reset();
   });
   ipcMain.handle('session:skip', () => {
-    if (store?.getSettingNumber('strict') === 1 && sessions.getSnapshot().phase === 'focus') {
+    const snap = sessions.getSnapshot();
+    if (store?.getSettingNumber('strict') === 1 && snap.phase === 'focus') {
       return;
     }
+    if (snap.phase === 'focus') recordFocusFailure('skipped', snap);
     sessions.skip();
   });
   ipcMain.handle('session:set-settings', (_event, settings) => {
@@ -573,7 +665,9 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle('gamify:get', () => gamifySnapshot());
-  ipcMain.handle('stats:get', () => statsSnapshot());
+  ipcMain.handle('stats:get', (_event, rangeDays: unknown) =>
+    statsSnapshot(typeof rangeDays === 'number' ? rangeDays : 7),
+  );
 
   ipcMain.handle('blocklist:get', () => {
     if (store === null) {
@@ -636,6 +730,7 @@ function registerIpc(): void {
     try {
       await helper.domainPass(domain, DOMAIN_PASS_MINUTES);
       store.addCounter('coins', -1);
+      store.logPass('domain', domain, 1);
       broadcastGamify();
       return { ok: true };
     } catch {
@@ -651,6 +746,7 @@ function registerIpc(): void {
     try {
       await helper.pausePass(BREAK_PASS_MINUTES);
       store.addCounter('coins', -1);
+      store.logPass('pause', null, 1);
       broadcastGamify();
       return { ok: true };
     } catch {
@@ -737,6 +833,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   cleanupDone = true;
   penalizeStrictAbandonIfDue();
+  recordFocusFailure('abandoned', sessions.getSnapshot());
 
   const cleanup = Promise.allSettled([helper.dnsRevert(), helper.sessionStop()]);
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2000));

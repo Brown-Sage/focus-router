@@ -61,6 +61,23 @@ export function streakFromDays(days: string[], today: string): number {
   return streak;
 }
 
+export function longestStreakFrom(days: string[]): number {
+  const sorted = [...days].sort();
+  let longest = 0;
+  let run = 0;
+  let prev: string | null = null;
+  for (const day of sorted) {
+    if (prev !== null && dayOffset(day, -1) === prev) {
+      run += 1;
+    } else {
+      run = 1;
+    }
+    prev = day;
+    if (run > longest) longest = run;
+  }
+  return longest;
+}
+
 function dayOffset(day: string, offset: number): string {
   const [y, m, d] = day.split('-').map(Number);
   const date = new Date(y, m - 1, d);

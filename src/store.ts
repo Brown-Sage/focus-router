@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { localDayString } from './shared/dates';
+import type { OutcomeCounts, PassSummary, SessionOutcome } from './shared/types';
 
 export { localDayString };
 
@@ -41,7 +42,27 @@ export class Store {
       CREATE TABLE IF NOT EXISTS disabled_presets (
         domain TEXT PRIMARY KEY
       );
+      CREATE TABLE IF NOT EXISTS daily_counters (
+        day TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, key)
+      );
+      CREATE TABLE IF NOT EXISTS pass_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        domain TEXT,
+        cost INTEGER NOT NULL DEFAULT 1
+      );
     `);
+    try {
+      this.db.exec(
+        "ALTER TABLE focus_sessions ADD COLUMN outcome TEXT NOT NULL DEFAULT 'completed';",
+      );
+    } catch {
+      // column already exists on upgraded installs
+    }
   }
 
   getCustomDomains(): string[] {
@@ -78,12 +99,16 @@ export class Store {
     }
   }
 
-  insertSession(minutes: number, day: string): number {
+  insertSession(
+    minutes: number,
+    day: string,
+    outcome: SessionOutcome = 'completed',
+  ): number {
     const result = this.db
       .prepare(
-        'INSERT INTO focus_sessions (completed_at, day, minutes) VALUES (?, ?, ?)',
+        'INSERT INTO focus_sessions (completed_at, day, minutes, outcome) VALUES (?, ?, ?, ?)',
       )
-      .run(Date.now(), day, minutes);
+      .run(Date.now(), day, minutes, outcome);
     return Number(result.lastInsertRowid);
   }
 
@@ -145,7 +170,9 @@ export class Store {
 
   sessionsOnDay(day: string): number {
     const row = this.db
-      .prepare('SELECT COUNT(*) AS n FROM focus_sessions WHERE day = ?')
+      .prepare(
+        "SELECT COUNT(*) AS n FROM focus_sessions WHERE day = ? AND outcome = 'completed'",
+      )
       .get(day) as { n: number };
     return row.n;
   }
@@ -153,7 +180,7 @@ export class Store {
   distinctDays(limit: number): string[] {
     const rows = this.db
       .prepare(
-        'SELECT DISTINCT day FROM focus_sessions ORDER BY day DESC LIMIT ?',
+        "SELECT DISTINCT day FROM focus_sessions WHERE outcome = 'completed' ORDER BY day DESC LIMIT ?",
       )
       .all(limit) as { day: string }[];
     return rows.map((r) => r.day);
@@ -163,16 +190,93 @@ export class Store {
     return this.db
       .prepare(
         `SELECT day, COUNT(*) AS sessions, SUM(xp) AS xp, SUM(minutes) AS minutes
-         FROM focus_sessions GROUP BY day ORDER BY day DESC LIMIT ?`,
+         FROM focus_sessions WHERE outcome = 'completed'
+         GROUP BY day ORDER BY day DESC LIMIT ?`,
       )
       .all(days) as unknown as DailyTotal[];
   }
 
   lifetimeTotals(): LifetimeTotals {
     const row = this.db
-      .prepare('SELECT COUNT(*) AS sessions, COALESCE(SUM(minutes), 0) AS minutes FROM focus_sessions')
+      .prepare(
+        "SELECT COUNT(*) AS sessions, COALESCE(SUM(minutes), 0) AS minutes FROM focus_sessions WHERE outcome = 'completed'",
+      )
       .get() as { sessions: number; minutes: number };
     return row;
+  }
+
+  outcomeCounts(days: number): OutcomeCounts {
+    const since = Date.now() - days * 86_400_000;
+    const rows = this.db
+      .prepare(
+        `SELECT outcome, COUNT(*) AS n FROM focus_sessions
+         WHERE completed_at >= ? GROUP BY outcome`,
+      )
+      .all(since) as { outcome: SessionOutcome; n: number }[];
+    const counts: OutcomeCounts = { completed: 0, skipped: 0, abandoned: 0 };
+    for (const r of rows) {
+      if (r.outcome in counts) counts[r.outcome] = r.n;
+    }
+    return counts;
+  }
+
+  hourHistogram(days: number): number[] {
+    const since = Date.now() - days * 86_400_000;
+    const rows = this.db
+      .prepare(
+        "SELECT completed_at FROM focus_sessions WHERE outcome = 'completed' AND completed_at >= ?",
+      )
+      .all(since) as { completed_at: number }[];
+    const buckets = new Array(24).fill(0);
+    for (const r of rows) {
+      buckets[new Date(r.completed_at).getHours()] += 1;
+    }
+    return buckets;
+  }
+
+  bumpDailyCounter(day: string, key: string, delta: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO daily_counters (day, key, value) VALUES (?, ?, ?)
+         ON CONFLICT(day, key) DO UPDATE SET value = value + excluded.value`,
+      )
+      .run(day, key, delta);
+  }
+
+  getDailyCounter(day: string, key: string): number {
+    const row = this.db
+      .prepare('SELECT value FROM daily_counters WHERE day = ? AND key = ?')
+      .get(day, key) as { value: number } | undefined;
+    return row?.value ?? 0;
+  }
+
+  dailySeries(key: string, days: number): { day: string; value: number }[] {
+    const sinceDay = localDayString(new Date(Date.now() - (days - 1) * 86_400_000));
+    return this.db
+      .prepare(
+        'SELECT day, value FROM daily_counters WHERE key = ? AND day >= ? ORDER BY day ASC',
+      )
+      .all(key, sinceDay) as { day: string; value: number }[];
+  }
+
+  logPass(kind: 'domain' | 'pause', domain: string | null, cost: number): void {
+    this.db
+      .prepare('INSERT INTO pass_events (ts, kind, domain, cost) VALUES (?, ?, ?, ?)')
+      .run(Date.now(), kind, domain, cost);
+  }
+
+  passSummary(): PassSummary {
+    const coinsRow = this.db
+      .prepare('SELECT COALESCE(SUM(cost), 0) AS total FROM pass_events')
+      .get() as { total: number };
+    const domains = this.db
+      .prepare(
+        `SELECT domain, COUNT(*) AS count FROM pass_events
+         WHERE kind = 'domain' AND domain IS NOT NULL
+         GROUP BY domain ORDER BY count DESC LIMIT 5`,
+      )
+      .all() as { domain: string; count: number }[];
+    return { coinsSpent: coinsRow.total, topDomains: domains };
   }
 
   close(): void {
