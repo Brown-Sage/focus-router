@@ -31,6 +31,7 @@ const api: SessionApi = {
   setAutostart: (enabled) => ipcRenderer.invoke('settings:set-autostart', enabled),
   setNotifications: (enabled) =>
     ipcRenderer.invoke('settings:set-notifications', enabled),
+  setTheme: (id) => ipcRenderer.invoke('settings:set-theme', id),
   onUpdate: (cb: (snapshot: SessionSnapshot) => void) => {
     const listener = (_event: unknown, snapshot: SessionSnapshot) => cb(snapshot);
     ipcRenderer.on('session:update', listener);

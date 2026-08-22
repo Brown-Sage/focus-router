@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   GamifySnapshot,
   HelperStateLite,
@@ -6,6 +6,7 @@ import type {
 } from '../shared/types';
 import BlocklistView from './BlocklistView';
 import StatsView from './StatsView';
+import { DEFAULT_THEME, THEMES } from './themes';
 
 function formatMs(ms: number): string {
   const totalSeconds = Math.ceil(ms / 1000);
@@ -26,8 +27,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 function RingGradient({ id, from, to }: { id: string; from: string; to: string }) {
   return (
     <linearGradient id={id} x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stopColor={from} />
-      <stop offset="100%" stopColor={to} />
+      <stop offset="0%" style={{ stopColor: `var(${from})` }} />
+      <stop offset="100%" style={{ stopColor: `var(${to})` }} />
     </linearGradient>
   );
 }
@@ -67,7 +68,11 @@ export default function App() {
   });
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState<'timer' | 'stats' | 'sites'>('timer');
-  const [prefs, setPrefs] = useState({ autostart: false, notifications: true });
+  const [prefs, setPrefs] = useState<{
+    autostart: boolean;
+    notifications: boolean;
+    theme: string;
+  }>({ autostart: false, notifications: true, theme: DEFAULT_THEME });
 
   useEffect(() => {
     window.api.getSnapshot().then(setSnap);
@@ -87,6 +92,11 @@ export default function App() {
     const id = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    for (const t of THEMES) document.body.classList.remove(`theme-${t.id}`);
+    document.body.classList.add(`theme-${prefs.theme}`);
+  }, [prefs.theme]);
 
   if (!snap) {
     return <div className="loading">◎</div>;
@@ -129,17 +139,26 @@ export default function App() {
           <span className="brand-mark">◎</span>
           Focus&nbsp;<span>Router</span>
         </div>
-        <nav className="view-switcher">
-          {(['timer', 'stats', 'sites'] as const).map((v) => (
-            <button
-              key={v}
-              className={view === v ? 'active' : ''}
-              onClick={() => setView(v)}
-            >
-              {v[0].toUpperCase() + v.slice(1)}
-            </button>
-          ))}
-        </nav>
+        <div className="header-right">
+          <ThemePicker
+            current={prefs.theme}
+            onPick={(id) => {
+              setPrefs((p) => ({ ...p, theme: id }));
+              void window.api.setTheme(id);
+            }}
+          />
+          <nav className="view-switcher">
+            {(['timer', 'stats', 'sites'] as const).map((v) => (
+              <button
+                key={v}
+                className={view === v ? 'active' : ''}
+                onClick={() => setView(v)}
+              >
+                {v[0].toUpperCase() + v.slice(1)}
+              </button>
+            ))}
+          </nav>
+        </div>
       </header>
 
       {view === 'stats' ? (
@@ -177,8 +196,8 @@ export default function App() {
             >
               <svg viewBox="0 0 220 220" className="ring" aria-hidden>
                 <defs>
-                  <RingGradient id="ring-gradient-focus" from="#a99cff" to="#6c5ce7" />
-                  <RingGradient id="ring-gradient-break" from="#5fe3c0" to="#22997d" />
+                  <RingGradient id="ring-gradient-focus" from="--ring-a" to="--ring-b" />
+                  <RingGradient id="ring-gradient-break" from="--ring-break-a" to="--ring-break-b" />
                 </defs>
                 <circle className="ring-track" cx="110" cy="110" r={RING_RADIUS} />
                 <circle
@@ -339,6 +358,80 @@ export default function App() {
         </>
       )}
     </main>
+  );
+}
+
+function ThemePicker({
+  current,
+  onPick,
+}: {
+  current: string;
+  onPick: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [open]);
+
+  return (
+    <div className="theme-picker" ref={ref}>
+      <button
+        className={`icon-btn ${open ? 'active' : ''}`}
+        title="Themes"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <PaletteIcon />
+      </button>
+      {open && (
+        <div className="theme-panel">
+          <h2>Theme</h2>
+          <div className="theme-grid">
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                className={`theme-swatch ${t.id === current ? 'active' : ''}`}
+                onClick={() => {
+                  onPick(t.id);
+                  setOpen(false);
+                }}
+              >
+                <span
+                  className="swatch-preview"
+                  style={{
+                    background: `linear-gradient(135deg, ${t.preview[0]} 15%, ${t.preview[1]} 60%, ${t.preview[2]} 100%)`,
+                  }}
+                />
+                <span className="swatch-name">{t.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PaletteIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+    </svg>
   );
 }
 

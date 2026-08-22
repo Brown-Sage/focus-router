@@ -27,6 +27,7 @@ import {
   normalizeDomains,
 } from './shared/blocklist';
 import { HELPER_VERSION, isNewerVersion } from './shared/versions';
+import { DEFAULT_THEME, isThemeId } from './ui/themes';
 import type {
   GamifySnapshot,
   HelperStateLite,
@@ -662,10 +663,14 @@ function registerIpc(): void {
     broadcastSnapshot(sessions.getSnapshot());
   });
 
-  ipcMain.handle('settings:get-prefs', () => ({
-    autostart: store?.getSettingNumber('autostart') === 1,
-    notifications: store?.getSettingNumber('notifications') !== 0,
-  }));
+  ipcMain.handle('settings:get-prefs', () => {
+    const stored = store?.getSettingString('theme');
+    return {
+      autostart: store?.getSettingNumber('autostart') === 1,
+      notifications: store?.getSettingNumber('notifications') !== 0,
+      theme: isThemeId(stored) ? stored : DEFAULT_THEME,
+    };
+  });
 
   ipcMain.handle('settings:set-autostart', (_event, enabled: boolean) => {
     store?.setSettingNumber('autostart', enabled ? 1 : 0);
@@ -678,6 +683,12 @@ function registerIpc(): void {
 
   ipcMain.handle('settings:set-notifications', (_event, enabled: boolean) => {
     store?.setSettingNumber('notifications', enabled ? 1 : 0);
+  });
+
+  ipcMain.handle('settings:set-theme', (_event, id: unknown) => {
+    if (isThemeId(id)) {
+      store?.setSettingString('theme', id);
+    }
   });
 }
 

@@ -125,6 +125,24 @@ export class Store {
       .run(`settings.${key}`, value);
   }
 
+  getSettingString(key: string): string | null {
+    const row = this.db
+      .prepare('SELECT value FROM counters WHERE key = ?')
+      .get(`settings.str.${key}`) as { value: string } | undefined;
+    return row === undefined || typeof row.value !== 'string'
+      ? null
+      : row.value;
+  }
+
+  setSettingString(key: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO counters (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(`settings.str.${key}`, value);
+  }
+
   sessionsOnDay(day: string): number {
     const row = this.db
       .prepare('SELECT COUNT(*) AS n FROM focus_sessions WHERE day = ?')

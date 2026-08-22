@@ -119,6 +119,15 @@ store.setSettingNumber('focusMin', 30);
 check('setting roundtrip', store.getSettingNumber('focusMin') === 30);
 check('missing setting null', store.getSettingNumber('breakMin') === null);
 
+store.setSettingString('theme', 'aurora');
+check('string setting roundtrip', store.getSettingString('theme') === 'aurora');
+check('missing string setting null', store.getSettingString('nope') === null);
+store.setSettingString('theme', 'midnight');
+check(
+  'string setting overwrite',
+  store.getSettingString('theme') === 'midnight',
+);
+
 const id1 = store.insertSession(25, today);
 const id2 = store.insertSession(25, today);
 store.updateSessionReward(id1, 13, 1);
