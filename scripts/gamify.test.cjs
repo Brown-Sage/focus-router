@@ -5,6 +5,11 @@ const {
   levelForXp,
   streakFromDays,
 } = require(process.env.MODULE_DIR + '/gamification.js');
+const {
+  HELPER_VERSION,
+  isHelperCompatible,
+  isNewerVersion,
+} = require(process.env.MODULE_DIR + '/shared/versions.js');
 
 let pass = 0;
 let fail = 0;
@@ -58,6 +63,28 @@ check(
   'unsorted input handled',
   streakFromDays([yest, today], today) === 2,
 );
+
+// --- isNewerVersion ---
+check('same version not newer', isNewerVersion('1.2.0', '1.2.0') === false);
+check('patch bump newer', isNewerVersion('1.2.1', '1.2.0') === true);
+check('minor bump newer', isNewerVersion('1.10.0', '1.9.9') === true);
+check('major bump newer', isNewerVersion('2.0.0', '1.9.9') === true);
+check('older not newer', isNewerVersion('1.1.0', '1.2.0') === false);
+check('v prefix handled', isNewerVersion('v1.3.0', '1.2.9') === true);
+check('prerelease tag ignored', isNewerVersion('1.3.0-beta.1', '1.2.9') === true);
+check('garbage candidate false', isNewerVersion('abc', '1.0.0') === false);
+check('empty candidate false', isNewerVersion('', '1.0.0') === false);
+check('short version padded', isNewerVersion('1.3', '1.2.9') === true);
+
+// --- helper compatibility handshake ---
+check('helper match compatible', isHelperCompatible({ version: HELPER_VERSION }) === true);
+check(
+  'helper mismatch incompatible',
+  isHelperCompatible({ version: HELPER_VERSION + 1 }) === false,
+);
+check('helper missing field incompatible', isHelperCompatible({}) === false);
+check('helper null incompatible', isHelperCompatible(null) === false);
+check('helper undefined incompatible', isHelperCompatible(undefined) === false);
 
 // --- Store ---
 const os = require('node:os');

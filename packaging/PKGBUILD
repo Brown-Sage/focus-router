@@ -1,16 +1,16 @@
 # Maintainer: Brown-Sage <luckytak60@gmail.com>
-# After the first GitHub release exists, replace _tag and _sha256 below.
 pkgname=focus-router-bin
-pkgver=1.0.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="DNS-level distraction blocker with gamified pomodoro sessions"
 arch=('x86_64')
 url="https://github.com/Brown-Sage/focus-router"
 license=('MIT')
 depends=('alsa-lib' 'gtk3' 'nss' 'libsecret')
+makedepends=('unzip')
 provides=('focus-router')
 conflicts=('focus-router')
-source=("focus-router-${pkgver}.zip::${url}/releases/download/v${pkgver}/focus-router-linux-x64-${pkgver}.zip")
+source=("focus-router-${pkgver}.zip::${url}/releases/download/v${pkgver}/focus-router-${pkgver}-linux-x64.zip")
 sha256sums=('REPLACE_WITH_SHA256')
 
 package() {
@@ -19,7 +19,15 @@ package() {
              "$pkgdir/usr/share/applications" \
              "$pkgdir/usr/share/icons/hicolor/{16x16,32x32,48x48,256x256}/apps"
 
-  cp -a "$srcdir/focus-router-linux-x64/." "$pkgdir/opt/focus-router/"
+  unzip -q "$srcdir/focus-router-${pkgver}.zip" -d "$srcdir/app"
+  local appdir
+  appdir="$(find "$srcdir/app" -maxdepth 2 -type f -name focus-router -exec dirname {} \; | head -n1)"
+  if [ -z "$appdir" ]; then
+    echo "could not locate app dir inside zip (no 'focus-router' executable)" >&2
+    return 1
+  fi
+
+  cp -a "$appdir/." "$pkgdir/opt/focus-router/"
   ln -s /opt/focus-router/focus-router "$pkgdir/usr/bin/focus-router"
 
   cat > "$pkgdir/usr/share/applications/focus-router.desktop" <<EOF
@@ -33,7 +41,7 @@ Categories=Utility;Network;
 EOF
 
   for s in 16x16 32x32 48x48 256x256; do
-    install -m644 "$srcdir/focus-router-linux-x64/resources/icons/${s}.png" \
+    install -m644 "$appdir/resources/icons/${s}.png" \
       "$pkgdir/usr/share/icons/hicolor/$s/apps/focus-router.png"
   done
 }

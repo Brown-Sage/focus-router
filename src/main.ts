@@ -6,6 +6,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  shell,
 } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -24,6 +25,7 @@ import {
   isValidDomainFormat,
   normalizeDomains,
 } from './shared/blocklist';
+import { HELPER_VERSION, isNewerVersion } from './shared/versions';
 import type {
   GamifySnapshot,
   HelperStateLite,
@@ -39,6 +41,10 @@ if (started) {
 const HELPER_PORT = 5354;
 const HELPER_STATUS_POLL_MS = 1000;
 const HEARTBEAT_INTERVAL_MS = 5000;
+const RELEASES_PAGE_URL = 'https://github.com/Brown-Sage/focus-router/releases/latest';
+const LATEST_RELEASE_API =
+  'https://api.github.com/repos/Brown-Sage/focus-router/releases/latest';
+const UPDATE_CHECK_DELAY_MS = 5000;
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -147,21 +153,38 @@ async function runHelperInstall(token: string): Promise<boolean> {
 
 async function pollHelperStatus(attempts: number): Promise<boolean> {
   for (let i = 0; i < attempts; i++) {
-    try {
-      await helper.status();
-      return true;
-    } catch {
-      await new Promise((r) => setTimeout(r, HELPER_STATUS_POLL_MS));
-    }
+    if ((await tryStatus()) !== null) return true;
+    await new Promise((r) => setTimeout(r, HELPER_STATUS_POLL_MS));
   }
   return false;
 }
 
+interface HelperStatusResponse {
+  version?: number;
+  blockedQueries?: number;
+  pauseUntil?: number;
+  passes?: { domain: string; expiresAt: number }[];
+}
+
+async function tryStatus(): Promise<HelperStatusResponse | null> {
+  try {
+    return (await helper.status()) as HelperStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
 async function ensureHelperReady(): Promise<boolean> {
   if (helperReady) return true;
-  if ((await pollHelperStatus(1)) === true) {
+  let status = await tryStatus();
+  if (status !== null && status.version === HELPER_VERSION) {
     helperReady = true;
     return true;
+  }
+  if (status?.version !== undefined && status.version !== HELPER_VERSION) {
+    console.warn(
+      `[main] installed helper v${status.version} != app v${HELPER_VERSION}; reinstalling`,
+    );
   }
   const installed = await runHelperInstall(await loadOrCreateToken());
   if (!installed) {
@@ -176,7 +199,20 @@ async function ensureHelperReady(): Promise<boolean> {
     });
     return false;
   }
-  helperReady = await pollHelperStatus(5);
+  for (let i = 0; i < 5; i++) {
+    status = await tryStatus();
+    if (status !== null && status.version === HELPER_VERSION) break;
+    await new Promise((r) => setTimeout(r, HELPER_STATUS_POLL_MS));
+  }
+  helperReady = status !== null && status.version === HELPER_VERSION;
+  if (!helperReady && status !== null) {
+    dialog.showMessageBox({
+      type: 'warning',
+      title: 'Focus Router',
+      message: 'The privileged helper did not update.',
+      detail: `Still reporting helper v${status.version ?? '?'} (expected v${HELPER_VERSION}). Restart Focus Router and approve the install prompt again.`,
+    });
+  }
   return helperReady;
 }
 
@@ -251,25 +287,18 @@ let lastBlockedSeen = 0;
 
 async function trackBlockedAttempts(): Promise<void> {
   if (store === null) return;
-  try {
-    const status = (await helper.status()) as {
-      blockedQueries?: number;
-      pauseUntil?: number;
-      passes?: { domain: string; expiresAt: number }[];
-    };
-    const current = status.blockedQueries ?? 0;
-    const delta = current >= lastBlockedSeen ? current - lastBlockedSeen : current;
-    lastBlockedSeen = current;
-    if (delta > 0) {
-      store.addCounter('blocked', delta);
-    }
-    broadcastHelper({
-      pauseUntil: status.pauseUntil ?? 0,
-      passes: status.passes ?? [],
-    });
-  } catch {
-    // helper unreachable; retry on next tick
+  const status = await tryStatus();
+  if (status === null) return;
+  const current = status.blockedQueries ?? 0;
+  const delta = current >= lastBlockedSeen ? current - lastBlockedSeen : current;
+  lastBlockedSeen = current;
+  if (delta > 0) {
+    store.addCounter('blocked', delta);
   }
+  broadcastHelper({
+    pauseUntil: status.pauseUntil ?? 0,
+    passes: status.passes ?? [],
+  });
 }
 
 function broadcastHelper(state: HelperStateLite): void {
@@ -428,6 +457,38 @@ function createTray(): void {
   );
 }
 
+function scheduleUpdateCheck(): void {
+  if (!app.isPackaged) return;
+  setTimeout(() => void checkForAppUpdate(), UPDATE_CHECK_DELAY_MS);
+}
+
+async function checkForAppUpdate(): Promise<void> {
+  try {
+    const res = await fetch(LATEST_RELEASE_API, {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return;
+    const release = (await res.json()) as { tag_name?: string; html_url?: string };
+    const latest = release.tag_name ?? '';
+    if (!isNewerVersion(latest, app.getVersion())) return;
+    const { response } = await dialog.showMessageBox({
+      type: 'info',
+      title: 'Focus Router',
+      message: `Focus Router ${latest} is available`,
+      detail: `You are running v${app.getVersion()}. Open the release page to download it.`,
+      buttons: ['View release', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 0) {
+      void shell.openExternal(release.html_url ?? RELEASES_PAGE_URL);
+    }
+  } catch (err) {
+    console.error('[main] update check failed:', err);
+  }
+}
+
 function registerIpc(): void {
   ipcMain.handle('session:get', () => sessions.getSnapshot());
   ipcMain.handle('session:start', () => sessions.start());
@@ -565,6 +626,7 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
   createTray();
+  scheduleUpdateCheck();
 });
 
 let cleanupDone = false;

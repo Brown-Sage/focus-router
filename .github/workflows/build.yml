@@ -30,6 +30,17 @@ jobs:
             done
             exit 1
           fi
+      - name: Normalize artifact names (lowercase-dashed)
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p out/release
+          mv "$(find out/make -type f -name '*.zip' | head -n1)" \
+            "out/release/focus-router-${VERSION}-linux-x64.zip"
+          mv "$(find out/make -type f -name '*.deb' | head -n1)" \
+            "out/release/focus-router_${VERSION}_amd64.deb"
+          mv "$(find out/make -type f -name '*.rpm' | head -n1)" \
+            "out/release/focus-router-${VERSION}.x86_64.rpm"
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -40,9 +51,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            out/make/**/*.deb
-            out/make/**/*.rpm
-            out/make/zip/**/*.zip
+            out/release/*.deb
+            out/release/*.rpm
+            out/release/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

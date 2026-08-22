@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ActivePass } from '../shared/types';
 
 export interface HelperStatus {
+  version: number;
   blocking: boolean;
   rules: number;
   dnsApplied: boolean;

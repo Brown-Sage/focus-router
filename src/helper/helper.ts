@@ -2,6 +2,7 @@ import { startControlApi } from './control';
 import { HostDns } from './host-dns';
 import { matchesBlocklist } from './packet';
 import { DnsProxy } from './server';
+import { HELPER_VERSION } from '../shared/versions';
 
 const CONTROL_PORT = Number(process.env.FOCUS_ROUTER_CONTROL_PORT ?? 5354);
 const DNS_PORT = Number(process.env.FOCUS_ROUTER_DNS_PORT ?? 53);
@@ -74,6 +75,7 @@ async function main(): Promise<void> {
 
   await startControlApi(CONTROL_PORT, TOKEN, {
     getStatus: () => ({
+      version: HELPER_VERSION,
       blocking: state.blocking,
       rules: proxy.getPatternCount(),
       dnsApplied: state.dnsApplied,

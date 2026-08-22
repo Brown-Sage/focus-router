@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 MODULE_DIR=$(mktemp -d)
 trap 'rm -rf "$MODULE_DIR"' EXIT
 
-npx esbuild src/store.ts src/gamification.ts \
+npx esbuild src/store.ts src/gamification.ts src/shared/versions.ts \
   --bundle --platform=node --format=cjs \
   "--external:node:*" --outdir="$MODULE_DIR" > /dev/null
 
