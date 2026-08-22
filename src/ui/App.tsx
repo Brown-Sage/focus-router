@@ -20,6 +20,44 @@ const PHASE_LABEL: Record<SessionSnapshot['phase'], string> = {
   break: 'Break',
 };
 
+const RING_RADIUS = 96;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+function RingGradient({ id, from, to }: { id: string; from: string; to: string }) {
+  return (
+    <linearGradient id={id} x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stopColor={from} />
+      <stop offset="100%" stopColor={to} />
+    </linearGradient>
+  );
+}
+
+function CoinIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.7 0-3 .9-3 2s1.1 1.6 3 2 3 .9 3 2-1.3 2-3 2c-1.1 0-2-.4-2.5-1.2M12 6.5V8m0 8v1.5" />
+    </svg>
+  );
+}
+
+function StreakIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+      <polyline points="22 4 12 14.01 9 11.01" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [snap, setSnap] = useState<SessionSnapshot | null>(null);
   const [gamify, setGamify] = useState<GamifySnapshot | null>(null);
@@ -49,7 +87,7 @@ export default function App() {
   }, []);
 
   if (!snap) {
-    return <div className="loading">Loading…</div>;
+    return <div className="loading">◎</div>;
   }
 
   const remaining =
@@ -75,10 +113,20 @@ export default function App() {
     helperState.pauseUntil > now ||
     helperState.passes.some((p) => p.expiresAt > now);
 
+  const ringProgress = idle ? 0 : Math.min(1, Math.max(0, progress));
+  const knobAngle = -90 + ringProgress * 360;
+  const knobRad = (knobAngle * Math.PI) / 180;
+  const knobX = 110 + RING_RADIUS * Math.cos(knobRad);
+  const knobY = 110 + RING_RADIUS * Math.sin(knobRad);
+  const showKnob = !idle && ringProgress > 0.002 && ringProgress < 0.998;
+
   return (
     <main className="app">
       <header className="header">
-        <span className={`phase-chip ${phaseClass}`}>{PHASE_LABEL[snap.phase]}</span>
+        <div className="brand">
+          <span className="brand-mark">◎</span>
+          Focus&nbsp;<span>Router</span>
+        </div>
         <nav className="view-switcher">
           {(['timer', 'stats', 'sites'] as const).map((v) => (
             <button
@@ -122,14 +170,49 @@ export default function App() {
           )}
 
           <section className="timer">
-            <div className={`time ${snap.running ? '' : 'paused'} ${phaseClass}`}>
-              {idle ? formatMs(phaseTotalMs) : formatMs(remaining)}
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ width: `${Math.min(100, progress * 100)}%` }}
-              />
+            <div
+              className={`ring-wrap ${phaseClass} ${snap.running ? 'running' : 'paused'}`}
+            >
+              <svg viewBox="0 0 220 220" className="ring" aria-hidden>
+                <defs>
+                  <RingGradient id="ring-gradient-focus" from="#a99cff" to="#6c5ce7" />
+                  <RingGradient id="ring-gradient-break" from="#5fe3c0" to="#22997d" />
+                </defs>
+                <circle className="ring-track" cx="110" cy="110" r={RING_RADIUS} />
+                <circle
+                  className="ring-fill"
+                  cx="110"
+                  cy="110"
+                  r={RING_RADIUS}
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  strokeDashoffset={RING_CIRCUMFERENCE * (1 - ringProgress)}
+                />
+              </svg>
+              {showKnob && (
+                <svg viewBox="0 0 220 220" className="ring ring-knob-layer" aria-hidden>
+                  <circle className="ring-knob" cx={knobX} cy={knobY} r="5.5" />
+                </svg>
+              )}
+              <div className="ring-center">
+                <div className={`time ${snap.running ? '' : 'paused'} ${phaseClass}`}>
+                  {idle ? formatMs(phaseTotalMs) : formatMs(remaining)}
+                </div>
+                <div className="time-sub">
+                  {idle
+                    ? PHASE_LABEL.idle
+                    : snap.phase === 'break'
+                      ? PHASE_LABEL.break
+                      : snap.strict
+                        ? 'Focus · strict'
+                        : PHASE_LABEL.focus}
+                </div>
+                {!idle && (
+                  <div className="time-sub">
+                    {gamify?.sessionsToday ?? snap.completedFocusSessions} sessions
+                    today
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
@@ -169,35 +252,47 @@ export default function App() {
               </div>
               <span className="xp-label">{gamify?.xp ?? 0} XP</span>
             </div>
-            <div className="stat-row secondary">
-              <span>{gamify?.coins ?? 0} coins</span>
-              <span>{gamify?.streakDays ?? 0}-day streak</span>
-              <span>{gamify?.sessionsToday ?? 0} today</span>
+            <div className="stat-chips">
+              <div className="chip coins">
+                <CoinIcon />
+                {gamify?.coins ?? 0}
+                <span>coins</span>
+              </div>
+              <div className="chip streak">
+                <StreakIcon />
+                {gamify?.streakDays ?? 0}
+                <span>streak</span>
+              </div>
+              <div className="chip today">
+                <CheckIcon />
+                {gamify?.sessionsToday ?? 0}
+                <span>today</span>
+              </div>
             </div>
           </section>
 
           <section className="settings">
             <h2>Durations</h2>
             <div className="settings-row">
-              <label>
-                Focus
-                <input
-                  type="number"
-                  min={1}
-                  max={180}
-                  disabled={!idle}
-                  value={snap.settings.focusMin}
-                  onChange={(e) =>
-                    window.api.setSettings({
-                      ...snap.settings,
-                      focusMin: Number(e.target.value),
-                    })
-                  }
-                />
-                min
-              </label>
-              <label>
-                Break
+            <label className="duration">
+              Focus
+              <input
+                type="number"
+                min={1}
+                max={180}
+                disabled={!idle}
+                value={snap.settings.focusMin}
+                onChange={(e) =>
+                  window.api.setSettings({
+                    ...snap.settings,
+                    focusMin: Number(e.target.value),
+                  })
+                }
+              />
+              min
+            </label>
+            <label className="duration">
+              Break
                 <input
                   type="number"
                   min={1}
@@ -215,13 +310,16 @@ export default function App() {
               </label>
             </div>
             {!idle && <p className="hint">Settings apply to the next phase.</p>}
-            <label className="toggle strict-toggle">
-              <input
-                type="checkbox"
-                checked={snap.strict ?? false}
-                onChange={(e) => window.api.setStrict(e.target.checked)}
-              />
-              <span>Strict mode (no skipping focus)</span>
+            <label className="strict-toggle">
+              <span className="switch">
+                <input
+                  type="checkbox"
+                  checked={snap.strict ?? false}
+                  onChange={(e) => window.api.setStrict(e.target.checked)}
+                />
+                <span className="slider" />
+              </span>
+              <span className="switch-label">Strict mode — focus can't be skipped</span>
             </label>
           </section>
         </>
