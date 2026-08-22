@@ -1,18 +1,30 @@
 import { startControlApi } from './control';
-import { HostDns } from './host-dns';
+import { createHostDns } from './host-dns';
 import { matchesBlocklist } from './packet';
 import { DnsProxy } from './server';
 import { HELPER_VERSION } from '../shared/versions';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const CONTROL_PORT = Number(process.env.FOCUS_ROUTER_CONTROL_PORT ?? 5354);
 const DNS_PORT = Number(process.env.FOCUS_ROUTER_DNS_PORT ?? 53);
-const TOKEN = process.env.FOCUS_ROUTER_TOKEN ?? '';
+const TOKEN = process.env.FOCUS_ROUTER_TOKEN || readTokenFile();
 const HEARTBEAT_TIMEOUT_MS = 15_000;
 const DNS_REASSERT_MS = 30_000;
 const WATCHDOG_INTERVAL_MS = 5_000;
 
+// Windows services cannot receive env vars, so install.ps1 drops the token
+// into a SYSTEM-only file next to helper.js.
+function readTokenFile(): string {
+  try {
+    return fs.readFileSync(path.join(__dirname, 'token'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
 if (!TOKEN) {
-  console.error('[helper] FOCUS_ROUTER_TOKEN is required');
+  console.error('[helper] no token (env or token file)');
   process.exit(1);
 }
 
@@ -35,7 +47,7 @@ const state: HelperState = {
 };
 
 const proxy = new DnsProxy(DNS_PORT);
-const hostDns = new HostDns();
+const hostDns = createHostDns();
 
 function prunePasses(now: number): void {
   for (const [domain, expiresAt] of state.passes) {

@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import started from 'electron-squirrel-startup';
 import iconUrl from './assets/icon.png';
@@ -38,6 +39,30 @@ import type {
 
 if (started) {
   app.quit();
+}
+
+const IS_WINDOWS = process.platform === 'win32';
+
+// On Windows the privileged helper runs as a system service using this same
+// executable; install.ps1 registers:
+//   "Focus Router.exe" --focus-helper <ProgramData>\helper.js
+// In that mode we load the helper bundle headlessly and never touch the GUI.
+const HELPER_SERVICE_MODE =
+  IS_WINDOWS && process.argv.includes('--focus-helper');
+
+if (HELPER_SERVICE_MODE) {
+  app.disableHardwareAcceleration();
+  const bundlePath = process.argv[process.argv.indexOf('--focus-helper') + 1];
+  if (!bundlePath) {
+    console.error('[service] --focus-helper requires the helper bundle path');
+    process.exit(1);
+  }
+  try {
+    createRequire(__filename)(bundlePath);
+  } catch (err) {
+    console.error('[service] failed to start helper bundle:', err);
+    process.exit(1);
+  }
 }
 
 const HELPER_PORT = 5354;
@@ -121,10 +146,58 @@ async function loadOrCreateToken(): Promise<string> {
 }
 
 function resolveInstallScript(): string {
+  const scriptName = IS_WINDOWS ? 'install.ps1' : 'install.sh';
   if (!app.isPackaged) {
-    return path.join(app.getAppPath(), 'src', 'install', 'install.sh');
+    return path.join(app.getAppPath(), 'src', 'install', scriptName);
   }
-  return path.join(process.resourcesPath, 'install.sh');
+  return path.join(process.resourcesPath, scriptName);
+}
+
+function runHelperInstallWindows(
+  script: string,
+  helperJs: string,
+  token: string,
+): Promise<boolean> {
+  // Start-Process -Verb RunAs triggers the UAC prompt; -Wait -PassThru lets us
+  // read the elevated process exit code. Exit 1223 = user declined UAC.
+  const innerArgs = [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    script,
+    '-ElectronExe',
+    process.execPath,
+    '-HelperJs',
+    helperJs,
+    '-Token',
+    token,
+  ]
+    .map((a) => `'${a}'`)
+    .join(',');
+  const command =
+    '$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru ' +
+    `-ArgumentList ${innerArgs}; ` +
+    'if ($p) { exit $p.ExitCode } else { exit 1223 };';
+  return new Promise((resolve) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-Command', command], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr?.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on('error', (err) => {
+      console.error('[main] elevation launcher failed:', err);
+      resolve(false);
+    });
+    child.on('close', (code) => {
+      if (code !== 0 && code !== 1223) {
+        console.error('[main] install.ps1 failed:', stderr || `exit ${code}`);
+      }
+      resolve(code === 0);
+    });
+  });
 }
 
 async function runHelperInstall(token: string): Promise<boolean> {
@@ -132,6 +205,10 @@ async function runHelperInstall(token: string): Promise<boolean> {
   await fs.copyFile(path.join(__dirname, 'helper.js'), stagedHelper);
 
   const script = resolveInstallScript();
+  if (IS_WINDOWS) {
+    return runHelperInstallWindows(script, stagedHelper, token);
+  }
+
   const args = [script, process.execPath, stagedHelper, token];
 
   return new Promise((resolve) => {
@@ -194,10 +271,11 @@ async function ensureHelperReady(): Promise<boolean> {
       type: 'error',
       title: 'Focus Router',
       message: 'Could not install the privileged helper.',
-      detail:
-        'Run manually:\n  sudo ' +
-        `${resolveInstallScript()} ${process.execPath} ` +
-        `${path.join(__dirname, 'helper.js')} <token-from-userData>`,
+      detail: IS_WINDOWS
+        ? 'Windows needs your approval to install the Focus Router service. Approve the Administrator prompt (or retry from a focus session).'
+        : 'Run manually:\n  sudo ' +
+          `${resolveInstallScript()} ${process.execPath} ` +
+          `${path.join(__dirname, 'helper.js')} <token-from-userData>`,
     });
     return false;
   }
@@ -800,28 +878,30 @@ async function pushRulesIfBlocking(): Promise<void> {
   }
 }
 
-app.whenReady().then(async () => {
-  helper.token = await loadOrCreateToken();
-  store = new Store(path.join(app.getPath('userData'), 'focus-router.db'));
-  const savedFocus = store.getSettingNumber('focusMin');
-  const savedBreak = store.getSettingNumber('breakMin');
-  if (savedFocus !== null || savedBreak !== null) {
-    sessions.setSettings({
-      focusMin: savedFocus ?? 25,
-      breakMin: savedBreak ?? 5,
-    });
-  }
-  if (store.getSettingNumber('autostart') === 1) {
-    app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
-  }
-  registerIpc();
-  if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) {
-    createWindow();
-  }
-  createTray();
-  scheduleUpdateCheck();
-  setInterval(updateTrayTooltip, 1000);
-});
+if (!HELPER_SERVICE_MODE) {
+  app.whenReady().then(async () => {
+    helper.token = await loadOrCreateToken();
+    store = new Store(path.join(app.getPath('userData'), 'focus-router.db'));
+    const savedFocus = store.getSettingNumber('focusMin');
+    const savedBreak = store.getSettingNumber('breakMin');
+    if (savedFocus !== null || savedBreak !== null) {
+      sessions.setSettings({
+        focusMin: savedFocus ?? 25,
+        breakMin: savedBreak ?? 5,
+      });
+    }
+    if (store.getSettingNumber('autostart') === 1) {
+      app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
+    }
+    registerIpc();
+    if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) {
+      createWindow();
+    }
+    createTray();
+    scheduleUpdateCheck();
+    setInterval(updateTrayTooltip, 1000);
+  });
+}
 
 let cleanupDone = false;
 

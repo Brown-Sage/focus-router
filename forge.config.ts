@@ -19,12 +19,21 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     executableName: 'focus-router',
-    extraResource: ['./src/install/install.sh', './build/icons'],
+    icon: 'build/icons/icon',
+    extraResource: [
+      './src/install/install.sh',
+      './src/install/install.ps1',
+      './build/icons',
+    ],
   },
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({}),
-    new MakerZIP({}, ['darwin', 'linux']),
+    new MakerSquirrel({
+      options: {
+        setupIcon: './build/icons/icon.ico',
+      },
+    }),
+    new MakerZIP({}, ['darwin', 'linux', 'win32']),
     new MakerRpm({
       options: {
         maintainer: 'Brown-Sage <luckytak60@gmail.com>',

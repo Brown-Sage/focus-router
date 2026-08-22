@@ -57,6 +57,61 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Package & make artifacts
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! npx electron-forge make --platform win32 2>&1 | tee make.log; then
+            echo "::error::forge make failed, non-stacktrace lines:"
+            grep -v "^\s*at " make.log | tail -10 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+      - name: Normalize artifact names (lowercase-dashed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p out/release
+          mv "$(find out/make -type f -name '*.exe' ! -name 'Update.exe' | head -n1)" \
+            "out/release/focus-router-${VERSION}-win-x64-setup.exe"
+          mv "$(find out/make/zip -type f -name '*.zip' | head -n1)" \
+            "out/release/focus-router-${VERSION}-win-x64.zip"
+      - name: Smoke test — silent install on clean runner
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem out/release/*-setup.exe | Select-Object -First 1).FullName
+          Start-Process -FilePath $exe -ArgumentList '--silent' -Wait
+          $update = Get-ChildItem "$env:LocalAppData" -Recurse -Depth 2 -Filter 'Update.exe' |
+            Select-Object -First 1
+          if (-not $update) { throw 'silent install failed: Update.exe not found' }
+          Write-Host "installed to: $($update.DirectoryName)"
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: make-log-windows
+          path: make.log
+      - name: Upload artifacts to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/release/*.exe
+            out/release/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   # macOS builds require signing certificates ($99/yr Apple Developer Program).
   # Enable once secrets exist: MAC_CERTS (base64 p12), MAC_CERTS_PASSWORD,
   # APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID.

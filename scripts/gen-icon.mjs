@@ -91,3 +91,34 @@ for (const size of SIZES) {
 }
 writeFileSync(path.join(outDir, 'icon.png'), readFileSync(path.join(outDir, '256x256.png')));
 console.log(`wrote ${path.join(outDir, 'icon.png')} (copy of 256x256)`);
+
+// ICO container with embedded PNGs (Vista+ format) for Windows/Squirrel.
+function encodeIco(pngs) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2); // icon type
+  header.writeUInt16LE(pngs.length, 4);
+  const dir = Buffer.alloc(16 * pngs.length);
+  let offset = 6 + dir.length;
+  pngs.forEach((p, i) => {
+    const o = i * 16;
+    dir.writeUInt8(p.size >= 256 ? 0 : p.size, o); // width (0 = 256)
+    dir.writeUInt8(p.size >= 256 ? 0 : p.size, o + 1);
+    dir.writeUInt8(0, o + 2); // palette
+    dir.writeUInt8(0, o + 3); // reserved
+    dir.writeUInt16LE(1, o + 4); // planes
+    dir.writeUInt16LE(32, o + 6); // bpp
+    dir.writeUInt32LE(p.data.length, o + 8);
+    dir.writeUInt32LE(offset, o + 12);
+    offset += p.data.length;
+  });
+  return Buffer.concat([header, dir, ...pngs.map((p) => p.data)]);
+}
+
+const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+const icoPngs = ICO_SIZES.map((size) => ({
+  size,
+  data: encodePng(render(size), size),
+}));
+writeFileSync(path.join(outDir, 'icon.ico'), encodeIco(icoPngs));
+console.log(`wrote ${path.join(outDir, 'icon.ico')} (${ICO_SIZES.length} sizes)`);

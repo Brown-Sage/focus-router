@@ -1,10 +1,23 @@
 import { execFile } from 'node:child_process';
 import { promises as fs, realpathSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { WindowsHostDns } from './host-dns-windows';
 
 const execFileP = promisify(execFile);
 
 export type DnsMode = 'resolved' | 'networkmanager' | 'resolv.conf';
+
+export interface HostDnsLike {
+  apply(): Promise<void>;
+  revert(): Promise<void>;
+}
+
+export function createHostDns(): HostDnsLike {
+  if (process.platform === 'win32') {
+    return new WindowsHostDns();
+  }
+  return new LinuxHostDns();
+}
 
 interface SavedNmConnection {
   name: string;
@@ -31,7 +44,7 @@ async function commandExists(cmd: string): Promise<boolean> {
   }
 }
 
-export class HostDns {
+class LinuxHostDns implements HostDnsLike {
   private mode: DnsMode | null = null;
   private applied = false;
   private savedNm: SavedNmConnection[] = [];
