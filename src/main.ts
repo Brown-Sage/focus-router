@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   dialog,
   ipcMain,
@@ -15,7 +16,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import started from 'electron-squirrel-startup';
 import iconUrl from './assets/icon.png';
-import { levelForXp, rewardForSession, streakFromDays } from './gamification';
+import { levelForXp, abandonPenaltyDelta, rewardForSession, streakFromDays } from './gamification';
 import { SessionManager } from './session';
 import { localDayString, Store } from './store';
 import {
@@ -347,6 +348,14 @@ async function handlePhaseTransition(snapshot: SessionSnapshot): Promise<void> {
   const from = prevPhase;
   prevPhase = nextPhase;
 
+  if (from === 'focus' && nextPhase === 'break') {
+    notify('Focus session complete', `Take a ${snapshot.settings.breakMin} min break.`);
+  } else if (from === 'break' && nextPhase === 'focus') {
+    notify('Break over', 'Time to focus again.');
+  } else if (from === 'break' && nextPhase === 'idle') {
+    notify('Break finished', 'Ready for the next focus session.');
+  }
+
   if (from !== 'focus' && nextPhase === 'focus') {
     const ready = await ensureHelperReady();
     if (!ready) {
@@ -402,6 +411,45 @@ function showMainWindow(): void {
   }
   mainWindow.show();
   mainWindow.focus();
+}
+
+let lastTooltip = '';
+
+function formatClock(ms: number): string {
+  const totalSeconds = Math.ceil(ms / 1000);
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function updateTrayTooltip(): void {
+  if (tray === null) return;
+  const snap = sessions.getSnapshot();
+  let text = 'Focus Router';
+  if (snap.phase !== 'idle') {
+    const remainingMs =
+      snap.running && snap.endsAt !== null
+        ? Math.max(0, snap.endsAt - Date.now())
+        : snap.remainingMs;
+    const label = snap.phase === 'focus' ? 'Focus' : 'Break';
+    text = `Focus Router — ${label} ${formatClock(remainingMs)}${snap.running ? '' : ' (paused)'}`;
+  }
+  if (text !== lastTooltip) {
+    lastTooltip = text;
+    tray.setToolTip(text);
+  }
+}
+
+function notify(title: string, body: string): void {
+  if (!Notification.isSupported()) return;
+  if (store?.getSettingNumber('notifications') === 0) return;
+  const notification = new Notification({
+    title,
+    body,
+    icon: nativeImage.createFromDataURL(iconUrl),
+  });
+  notification.on('click', showMainWindow);
+  notification.show();
 }
 
 function createWindow(): void {
@@ -489,12 +537,27 @@ async function checkForAppUpdate(): Promise<void> {
   }
 }
 
+function penalizeStrictAbandonIfDue(): void {
+  if (store === null) return;
+  if (prevPhase !== 'focus') return;
+  if (store.getSettingNumber('strict') !== 1) return;
+  const delta = abandonPenaltyDelta(store.getCounter('coins'));
+  if (delta < 0) {
+    store.addCounter('coins', delta);
+    notify('Strict mode abandoned', `${-delta} coins lost. Finish what you start.`);
+  }
+  broadcastGamify();
+}
+
 function registerIpc(): void {
   ipcMain.handle('session:get', () => sessions.getSnapshot());
   ipcMain.handle('session:start', () => sessions.start());
   ipcMain.handle('session:pause', () => sessions.pause());
   ipcMain.handle('session:resume', () => sessions.resume());
-  ipcMain.handle('session:reset', () => sessions.reset());
+  ipcMain.handle('session:reset', () => {
+    penalizeStrictAbandonIfDue();
+    sessions.reset();
+  });
   ipcMain.handle('session:skip', () => {
     if (store?.getSettingNumber('strict') === 1 && sessions.getSnapshot().phase === 'focus') {
       return;
@@ -598,6 +661,24 @@ function registerIpc(): void {
     store?.setSettingNumber('strict', strict ? 1 : 0);
     broadcastSnapshot(sessions.getSnapshot());
   });
+
+  ipcMain.handle('settings:get-prefs', () => ({
+    autostart: store?.getSettingNumber('autostart') === 1,
+    notifications: store?.getSettingNumber('notifications') !== 0,
+  }));
+
+  ipcMain.handle('settings:set-autostart', (_event, enabled: boolean) => {
+    store?.setSettingNumber('autostart', enabled ? 1 : 0);
+    if (enabled) {
+      app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
+    } else {
+      app.setLoginItemSettings({ openAtLogin: false });
+    }
+  });
+
+  ipcMain.handle('settings:set-notifications', (_event, enabled: boolean) => {
+    store?.setSettingNumber('notifications', enabled ? 1 : 0);
+  });
 }
 
 const DOMAIN_PASS_MINUTES = 10;
@@ -623,10 +704,16 @@ app.whenReady().then(async () => {
       breakMin: savedBreak ?? 5,
     });
   }
+  if (store.getSettingNumber('autostart') === 1) {
+    app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
+  }
   registerIpc();
-  createWindow();
+  if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) {
+    createWindow();
+  }
   createTray();
   scheduleUpdateCheck();
+  setInterval(updateTrayTooltip, 1000);
 });
 
 let cleanupDone = false;
@@ -638,6 +725,7 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault();
   cleanupDone = true;
+  penalizeStrictAbandonIfDue();
 
   const cleanup = Promise.allSettled([helper.dnsRevert(), helper.sessionStop()]);
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2000));

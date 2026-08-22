@@ -4,6 +4,8 @@ const {
   rewardForSession,
   levelForXp,
   streakFromDays,
+  abandonPenaltyDelta,
+  STRICT_ABANDON_PENALTY,
 } = require(process.env.MODULE_DIR + '/gamification.js');
 const {
   HELPER_VERSION,
@@ -85,6 +87,16 @@ check(
 check('helper missing field incompatible', isHelperCompatible({}) === false);
 check('helper null incompatible', isHelperCompatible(null) === false);
 check('helper undefined incompatible', isHelperCompatible(undefined) === false);
+
+// --- abandonPenaltyDelta (strict mode) ---
+check('penalty constant is 5', STRICT_ABANDON_PENALTY === 5);
+check(
+  'full penalty when wealthy',
+  abandonPenaltyDelta(12) === -STRICT_ABANDON_PENALTY,
+);
+check('partial penalty clamps at zero', abandonPenaltyDelta(3) === -3);
+check('no penalty when broke', abandonPenaltyDelta(0) === 0);
+check('fractional coins floored', abandonPenaltyDelta(2.9) === -2);
 
 // --- Store ---
 const os = require('node:os');

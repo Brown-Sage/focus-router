@@ -75,6 +75,9 @@ export interface SessionApi {
   buyDomainPass(domain: string): Promise<PurchaseResult>;
   buyBreakPass(): Promise<PurchaseResult>;
   setStrict(strict: boolean): Promise<void>;
+  getPrefs(): Promise<{ autostart: boolean; notifications: boolean }>;
+  setAutostart(enabled: boolean): Promise<void>;
+  setNotifications(enabled: boolean): Promise<void>;
   onUpdate(cb: (snapshot: SessionSnapshot) => void): () => void;
   onGamify(cb: (snapshot: GamifySnapshot) => void): () => void;
   onHelper(cb: (state: HelperStateLite) => void): () => void;

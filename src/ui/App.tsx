@@ -67,10 +67,12 @@ export default function App() {
   });
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState<'timer' | 'stats' | 'sites'>('timer');
+  const [prefs, setPrefs] = useState({ autostart: false, notifications: true });
 
   useEffect(() => {
     window.api.getSnapshot().then(setSnap);
     window.api.getGamify().then(setGamify);
+    window.api.getPrefs().then(setPrefs);
     const unsubGamify = window.api.onGamify(setGamify);
     const unsubSession = window.api.onUpdate(setSnap);
     const unsubHelper = window.api.onHelper(setHelperState);
@@ -310,21 +312,57 @@ export default function App() {
               </label>
             </div>
             {!idle && <p className="hint">Settings apply to the next phase.</p>}
-            <label className="strict-toggle">
-              <span className="switch">
-                <input
-                  type="checkbox"
-                  checked={snap.strict ?? false}
-                  onChange={(e) => window.api.setStrict(e.target.checked)}
-                />
-                <span className="slider" />
-              </span>
-              <span className="switch-label">Strict mode — focus can't be skipped</span>
-            </label>
+            <div className="toggles">
+              <Toggle
+                checked={snap.strict ?? false}
+                label="Strict mode — focus can't be skipped"
+                onChange={(v) => window.api.setStrict(v)}
+              />
+              <Toggle
+                checked={prefs.notifications}
+                label="Notify me when a phase ends"
+                onChange={(v) => {
+                  setPrefs((p) => ({ ...p, notifications: v }));
+                  void window.api.setNotifications(v);
+                }}
+              />
+              <Toggle
+                checked={prefs.autostart}
+                label="Launch at login (starts in tray)"
+                onChange={(v) => {
+                  setPrefs((p) => ({ ...p, autostart: v }));
+                  void window.api.setAutostart(v);
+                }}
+              />
+            </div>
           </section>
         </>
       )}
     </main>
+  );
+}
+
+function Toggle({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="strict-toggle">
+      <span className="switch">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span className="slider" />
+      </span>
+      <span className="switch-label">{label}</span>
+    </label>
   );
 }
 

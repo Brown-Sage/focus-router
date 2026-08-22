@@ -27,6 +27,10 @@ const api: SessionApi = {
   buyDomainPass: (domain) => ipcRenderer.invoke('passes:buy-domain', domain),
   buyBreakPass: () => ipcRenderer.invoke('passes:buy-break'),
   setStrict: (strict) => ipcRenderer.invoke('settings:set-strict', strict),
+  getPrefs: () => ipcRenderer.invoke('settings:get-prefs'),
+  setAutostart: (enabled) => ipcRenderer.invoke('settings:set-autostart', enabled),
+  setNotifications: (enabled) =>
+    ipcRenderer.invoke('settings:set-notifications', enabled),
   onUpdate: (cb: (snapshot: SessionSnapshot) => void) => {
     const listener = (_event: unknown, snapshot: SessionSnapshot) => cb(snapshot);
     ipcRenderer.on('session:update', listener);

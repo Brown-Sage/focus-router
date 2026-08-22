@@ -6,6 +6,12 @@ export interface Reward {
 const BASE_XP = 10;
 const STREAK_BONUS_THRESHOLD = 3;
 
+export const STRICT_ABANDON_PENALTY = 5;
+
+export function abandonPenaltyDelta(currentCoins: number): number {
+  return -Math.min(STRICT_ABANDON_PENALTY, Math.max(0, Math.floor(currentCoins)));
+}
+
 export function rewardForSession(streakDays: number): Reward {
   const bonus =
     streakDays >= STREAK_BONUS_THRESHOLD ? Math.min(streakDays, 10) : 0;

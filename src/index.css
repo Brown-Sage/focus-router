@@ -795,6 +795,13 @@ input::placeholder {
   font-size: 14px;
 }
 
+.toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
 .strict-toggle:has(input:checked) .switch-label {
   color: var(--accent-bright);
 }
