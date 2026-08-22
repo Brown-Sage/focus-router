@@ -43,14 +43,32 @@ Grab the latest artifact for your distro from
 | `.deb` | Debian / Ubuntu / Mint |
 | `.rpm` | Fedora / openSUSE |
 | AUR `focus-router-bin` | Arch / Manjaro / EndeavourOS |
+| `Setup.exe` | **Windows 10+** (unsigned beta) |
 | `.zip` | Portable, any glibc Linux |
 
 On first focus session the app asks once for admin rights to install the
-`focus-router-helper` systemd service (the DNS resolver). Removing it later:
+`focus-router-helper` service (the DNS resolver). Removing it later:
 
 ```bash
 sudo systemctl disable --now focus-router-helper
 sudo rm -f /etc/systemd/system/focus-router-helper.service /opt/focus-router/helper.js
+```
+
+Windows notes:
+- The build is **not code-signed yet**, so SmartScreen shows "unrecognized app"
+  on first run — choose *More info → Run anyway*. This goes away as download
+  reputation accumulates (or with a future signing cert).
+- First focus session shows one UAC prompt to install the `FocusRouterHelper`
+  service; declining it means blocking can't start (retry anytime).
+- Known Windows limitations: IPv4 DNS is enforced; a *statically configured*
+  IPv6 DNS server can still bypass blocking. Some antivirus tools flag netsh
+  DNS changes — the watchdog reverts everything if the app stops heartbeating.
+
+Uninstalling the Windows helper:
+
+```powershell
+sc.exe stop FocusRouterHelper; sc.exe delete FocusRouterHelper
+Remove-Item -Recurse -Force "$env:ProgramData\Focus Router"
 ```
 
 ## Development
@@ -79,9 +97,9 @@ app over a token-authenticated localhost API. Integration tests:
 
 ## Roadmap
 
-- [ ] v1.0 beta — Linux (`.deb`, `.rpm`, AUR)
+- [x] v1.0 beta — Linux (`.deb`, `.rpm`, AUR)
+- [x] Windows (`.exe` installer, v1.5.0, unsigned beta)
 - [ ] macOS port (direct distribution, signed + notarized)
-- [ ] Windows
 - [ ] Pro tier (license key): custom-blocklist presets sync, themes, extra stats
 
 ## License
